@@ -20,6 +20,7 @@
 | 参数绑定 | `mcp:bind=<param>:<Type>` | 为参数指定生成输入字段的具体 Go 类型，主要用于接口参数。多条标记用多行或 `;` 分隔。 |
 | 外部导入 | `mcp:import=<path>` | 把 import path 加入生成文件，供 `mcp:bind` 中的外部类型使用。多条标记或 `;` 分隔。 |
 | 可选参数 | `mcp:optional=<p1>,<p2>` | 把列出的形参（Go 形参名）标为可选：不进 required，并接受 `null`。指针形参无需标注，自动可选。多条标记会合并。见[可选参数](#可选参数)。 |
+| 输出形态 | `mcp:output=text` | 返回值以纯文本输出（字符串原样，其他值为 2 空格缩进 JSON），不包 `{"result": ...}`、不下发 structuredContent。见[纯文本输出](#纯文本输出)。 |
 | 参数说明 | `param: <name> — <description>` | 为输入字段生成 `jsonschema` 描述。分隔符也可以是 `-`。 |
 
 `mcp:labels` 的 `k=v` 以第一个 `=` 分隔；key 不能为空且不能包含
@@ -187,6 +188,8 @@ r := toolify.New(cfg, reg)
 | 参数无名或为 `_`（首位 ctx 除外） | `unnamed parameter` | 给参数命名。 |
 | 两个参数首字母大写或 snake_case 后字段名/JSON 名相同 | `parameter name collision` | 改参数名。 |
 | `mcp:optional` 中的名字不是该函数的形参 | `mcp:optional: unknown parameter` | 按 Go 形参名填写。 |
+| `mcp:output` 的值不是 `text` | `unsupported mcp:output` | 去掉标记或改为 `text`。 |
+| `mcp:output=text` 的函数没有非 error 返回值 | `mcp:output=text requires a return value` | 去掉标记，或返回要输出的值。 |
 | `context.Context` 不在第一位 | `context.Context must be the first parameter` | 移到第一个参数。 |
 | 接收者类型未导出 | `unexported receiver type` | 导出该类型，或改成包级函数。 |
 | 泛型接收者 | `generic receiver type` | 改用非泛型的包装类型。 |
@@ -211,6 +214,16 @@ wrapper 的 handler 直接调用源函数。返回值规则如下：
 协议级 error。生成代码还包括每个源包的 `Register_<Package>` 和总的
 `all_gen.go`；注册时按 `RegisterOptions.Allow` 过滤工具，并把工具 labels 登记
 到运行时注册表。
+
+### 纯文本输出
+
+标注 `mcp:output=text` 后，上述结构化包装改为由 `runtime.ToolJSONText` 输出纯文本
+`content`：`string` 返回值原样输出，其他值（含多返回值打包成的 map）输出 2 空格
+缩进的 JSON；不下发 structuredContent。非 nil error 仍转为 MCP 工具错误。适用于
+需要逐字复刻既有服务文本输出的工具。MCP 协议中 `content` 是必填、structuredContent
+是可选的，模型读取的也是 `content` 文本，因此纯文本输出对客户端完全兼容。
+
+`mcp:output` 只接受 `text`；函数只返回 `error` 或无返回值时标注它会报错。
 
 ### 限制
 

@@ -49,6 +49,7 @@ type Candidate struct {
 	Labels   map[string]string // mcp:labels=k=v,k2=v2
 	Binds    map[string]string // mcp:bind=param:Type，param -> 具体类型表达式（可含包前缀，如 authz.User）
 	Imports  []string          // mcp:import=<path>，供 mcp:bind 引用的外部包类型所在 import path（可多条）
+	Output   string            // mcp:output=text 时为 "text"：返回值输出为纯文本；空表示结构化输出
 }
 
 func parseCandidates(pkgPath string) ([]Candidate, error) {
@@ -181,7 +182,26 @@ func buildCandidate(pkg *packages.Package, fn *ast.FuncDecl) (Candidate, error) 
 		r := sig.Results().At(i)
 		cand.Returns = append(cand.Returns, Result{Name: r.Name(), Type: r.Type()})
 	}
+	if v, ok := markers["output"]; ok {
+		if err := checkOutput(v, cand.Returns); err != nil {
+			return cand, err
+		}
+		cand.Output = v
+	}
 	return cand, nil
+}
+
+// checkOutput 校验 mcp:output 标记：目前只支持 text，且函数必须有可输出的非 error 返回值。
+func checkOutput(v string, returns []Result) error {
+	if v != "text" {
+		return fmt.Errorf("unsupported mcp:output=%q (supported: text)", v)
+	}
+	for _, r := range returns {
+		if !isErrorType(r.Type) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s", "mcp:output=text requires a return value: 函数只返回 error 或无返回值时没有可输出的文本")
 }
 
 // applyOptional 按 mcp:optional=<p1>,<p2> 把对应形参标为可选。名字按 Go 形参名精确匹配；
@@ -310,7 +330,7 @@ func parseDoc(g *ast.CommentGroup) (desc, detail string, params map[string]strin
 // 白名单而非黑名单：拼错（mcp:label=）、大小写不符（mcp:Labels=）或已废弃的标记
 // 若被静默忽略，工具会带着"标签凭空消失"的样子生成出来，无从察觉。
 var knownMarkers = map[string]bool{
-	"tool": true, "name": true, "labels": true, "bind": true, "import": true, "optional": true,
+	"tool": true, "name": true, "labels": true, "bind": true, "import": true, "optional": true, "output": true,
 }
 
 // checkMarkers 校验 godoc 里的 mcp: 标记名；不在当前契约内的标记一律报错。
@@ -322,7 +342,7 @@ func checkMarkers(markers map[string]string) error {
 	sort.Strings(keys) // 多个未知标记时报错稳定，便于测试与复现
 	for _, k := range keys {
 		if !knownMarkers[k] {
-			return fmt.Errorf("unknown marker mcp:%s (known: bind, import, labels, name, optional, tool)", k)
+			return fmt.Errorf("unknown marker mcp:%s (known: bind, import, labels, name, optional, output, tool)", k)
 		}
 	}
 	return nil

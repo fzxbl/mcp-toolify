@@ -317,3 +317,39 @@ func TestParseCandidates_BadOptional(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCandidates_OutputText(t *testing.T) {
+	cands, err := parseCandidates("./testdata/case_output_text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"Status": "text", "Hello": "text", "Pair": "text", "Structured": ""}
+	for _, c := range cands {
+		if c.Output != want[c.Name] {
+			t.Errorf("%s: Output = %q, want %q", c.Name, c.Output, want[c.Name])
+		}
+	}
+}
+
+func TestParseCandidates_BadOutput(t *testing.T) {
+	cases := []struct {
+		dir      string
+		wantPart string
+	}{
+		{"./testdata/case_bad_output_value", `unsupported mcp:output="json"`},
+		{"./testdata/case_bad_output_noresult", "mcp:output=text requires a return value"},
+	}
+	for _, c := range cases {
+		_, err := parseCandidates(c.dir)
+		if err == nil {
+			t.Errorf("%s: want error, got nil", c.dir)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.wantPart) {
+			t.Errorf("%s: error = %v, want to contain %q", c.dir, err, c.wantPart)
+		}
+		if !strings.Contains(err.Error(), "foo.go:") {
+			t.Errorf("%s: error should carry file:line, got %v", c.dir, err)
+		}
+	}
+}

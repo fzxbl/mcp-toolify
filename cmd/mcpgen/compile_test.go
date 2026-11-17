@@ -67,3 +67,7 @@ func TestCompile_Aggregate(t *testing.T) {
 func TestCompile_Optional(t *testing.T) {
 	buildGenerated(t, "./testdata/case_optional")
 }
+
+func TestCompile_OutputText(t *testing.T) {
+	buildGenerated(t, "./testdata/case_output_text")
+}

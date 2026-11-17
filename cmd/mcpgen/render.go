@@ -31,6 +31,10 @@ type toolData struct {
 	OutputType  string
 	OutputZero  string
 	OutputExpr  string
+	// TextOutput 为 true（mcp:output=text）时 handler 返回 runtime.ToolJSONText(ValueExpr)，
+	// 不下发 structuredContent；ValueExpr 是未包 {"result": ...} 的返回值表达式。
+	TextOutput bool
+	ValueExpr  string
 
 	HasError       bool
 	CallExpr       string
@@ -241,6 +245,7 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 			td.OutputType = "any"
 			td.OutputZero = "nil"
 			td.OutputExpr = `map[string]any{"result": out}`
+			td.ValueExpr = "out"
 			td.CallExpr = fmt.Sprintf("out := %s(%s)", callExpr(c), strings.Join(callArgs, ", "))
 		}
 	case 2:
@@ -248,6 +253,7 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 			td.OutputType = "any"
 			td.OutputZero = "nil"
 			td.OutputExpr = `map[string]any{"result": out}`
+			td.ValueExpr = "out"
 			td.HasError = true
 			td.CallExpr = fmt.Sprintf("out, callErr := %s(%s)", callExpr(c), strings.Join(callArgs, ", "))
 		} else {
@@ -258,6 +264,8 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 		// >2 返回值：按返回变量名打包成 map，末位若为 error 单独处理。
 		td.buildMultiReturn(c)
 	}
+	// 解析期已保证 text 输出的工具必有非 error 返回值（ValueExpr 非空）。
+	td.TextOutput = c.Output == "text"
 	return td, nil
 }
 
@@ -304,6 +312,7 @@ func (td *toolData) buildMultiReturn(c Candidate) {
 	td.OutputType = "any"
 	td.OutputZero = "nil"
 	td.OutputExpr = "map[string]any{" + strings.Join(entries, ", ") + "}"
+	td.ValueExpr = td.OutputExpr
 	td.CallExpr = fmt.Sprintf("%s := %s(%s)", strings.Join(lhs, ", "), callExpr(c), strings.Join(callArgsOf(c), ", "))
 }
 

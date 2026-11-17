@@ -18,6 +18,7 @@ Annotations must appear in the function's godoc (`//` comments). A tool needs at
 | Parameter binding | `mcp:bind=<param>:<Type>` | Specify the concrete Go type used for a generated input field, mainly for interface parameters. Separate multiple bindings with new lines or `;`. |
 | External import | `mcp:import=<path>` | Add an import path to the generated file for external types used by `mcp:bind`. Separate multiple imports with multiple markers or `;`. |
 | Optional parameters | `mcp:optional=<p1>,<p2>` | Mark the listed parameters (Go names) optional: excluded from `required` and also accepting `null`. Pointer parameters are optional automatically. Multiple markers are merged. See [Optional parameters](#optional-parameters). |
+| Output form | `mcp:output=text` | Emit the return value as plain text (strings verbatim, other values as 2-space-indented JSON) instead of `{"result": ...}`; no structuredContent. See [Plain-text output](#plain-text-output). |
 | Parameter description | `param: <name> — <description>` | Generate a `jsonschema` description for an input field. `-` may also be used as the separator. |
 
 `mcp:labels` entries are split at the first `=`; the key must be non-empty and may not contain `= ! ( ) ,` or whitespace. A value may not contain `= ! ( ) ,`, but may contain spaces. `mcp:bind` is split at the first `:`. A bare type name resolves to `src.<Type>` from the source package; an expression containing a dot is used verbatim, such as `auth.User`. A binding only changes the generated input-field type; it does not change the original function signature.
@@ -162,6 +163,8 @@ The following are rejected at generation time, with `file:line` in the message, 
 | Unnamed or `_` parameter (other than a leading ctx) | `unnamed parameter` | Name the parameter. |
 | Two parameters with the same field/JSON name after capitalization or snake_case | `parameter name collision` | Rename a parameter. |
 | A name in `mcp:optional` is not a parameter of the function | `mcp:optional: unknown parameter` | Use the Go parameter name. |
+| `mcp:output` value other than `text` | `unsupported mcp:output` | Remove the marker or use `text`. |
+| `mcp:output=text` on a function without a non-error return value | `mcp:output=text requires a return value` | Remove the marker, or return the value to emit. |
 | `context.Context` not first | `context.Context must be the first parameter` | Move it to the first position. |
 | Unexported receiver type | `unexported receiver type` | Export the type, or use a package function. |
 | Generic receiver type | `generic receiver type` | Use a non-generic wrapper type. |
@@ -181,6 +184,12 @@ The wrapper handler calls the source function directly. Return-value rules:
 * Two or more non-error return values also follow the map rule above.
 
 A generated handler represents a business `error` as the error result of the MCP `CallToolResult`, rather than as a protocol-level error. Generated code also includes `Register_<Package>` for each source package and a global `all_gen.go`; registration filters tools through `RegisterOptions.Allow` and records tool labels in the runtime registry.
+
+### Plain-text output
+
+With `mcp:output=text`, the structured wrapping above is replaced by plain-text `content` produced by `runtime.ToolJSONText`: a `string` return value is emitted verbatim, any other value (including the map built from multiple return values) as 2-space-indented JSON; no structuredContent is sent. A non-nil error still becomes an MCP tool error. Use it for tools that must reproduce an existing service's text output byte for byte. In MCP, `content` is required and structuredContent optional, and models read the `content` text, so plain-text output is fully compatible with clients.
+
+`mcp:output` only accepts `text`; using it on a function that returns only `error` or nothing is an error.
 
 ### Limitations
 

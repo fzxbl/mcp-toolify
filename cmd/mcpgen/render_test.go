@@ -310,3 +310,43 @@ func TestRender_Optional(t *testing.T) {
 		t.Errorf("Plain should not set InputSchema:\n%s", out)
 	}
 }
+
+// mcp:output=text：返回值经 runtime.ToolJSONText 输出为纯文本，不再包 {"result": ...}。
+func TestRender_OutputText(t *testing.T) {
+	tmp := t.TempDir()
+	cands, err := parseCandidates("./testdata/case_output_text")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := renderPackage(tmp, cands); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	data, _ := os.ReadFile(filepath.Join(tmp, "case_output_text_gen.go"))
+	out := string(data)
+	handler := func(name string) string {
+		i := strings.Index(out, "func handle_case_output_text_"+name+"(")
+		if i < 0 {
+			t.Fatalf("handler %s not found:\n%s", name, out)
+		}
+		rest := out[i:]
+		if j := strings.Index(rest[1:], "\nfunc "); j >= 0 {
+			rest = rest[:j+1]
+		}
+		return rest
+	}
+	for name, want := range map[string]string{
+		"Status":     "return runtime.ToolJSONText(out), nil, nil",
+		"Hello":      "return runtime.ToolJSONText(out), nil, nil",
+		"Pair":       `return runtime.ToolJSONText(map[string]any{"a": r0, "b": r1}), nil, nil`,
+		"Structured": `return nil, map[string]any{"result": out}, nil`,
+	} {
+		h := handler(name)
+		if !strings.Contains(h, want) {
+			t.Errorf("%s: missing %q in:\n%s", name, want, h)
+		}
+	}
+	// 错误路径保持 ToolError。
+	if !strings.Contains(handler("Status"), "return runtime.ToolError(callErr), nil, nil") {
+		t.Errorf("Status: error path changed:\n%s", handler("Status"))
+	}
+}

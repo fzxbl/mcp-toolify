@@ -125,6 +125,7 @@ curl -sS localhost:8011 \
 - `mcp:bind=<param>:<Type>`：将接口参数绑定到可由 JSON 构造的具体类型。
 - `mcp:import=<path>`：引入 `mcp:bind` 使用的外部类型。
 - `mcp:optional=<p1>,<p2>`：把列出的形参标为可选（不进 required，接受 `null`）。指针形参自动可选。
+- `mcp:output=text`：返回值以纯文本输出（字符串原样，其他值为缩进 JSON），不下发 structuredContent。
 - `param: <name> — <description>`：生成参数的 JSON Schema 描述。
 
 labels 是不透明键值，基座不解释自定义 key。`name` 和 `pkg` 是基座投影的内置 label，匹配时会覆盖工具声明的同名值，因此不应自行设置。
