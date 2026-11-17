@@ -86,6 +86,8 @@ allow = ["capability=read,risk=none"]
 deny = ["!capability", "!risk"]
 ```
 
+   To keep the token out of the file, replace `token = ...` with `token_env = "MCP_TOKEN_READONLY"` to read it from an environment variable.
+
 5. Assemble and run the server:
 
 ```go

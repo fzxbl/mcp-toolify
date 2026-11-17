@@ -82,6 +82,8 @@ allow = ["capability=read,risk=none"]
 deny = ["!capability", "!risk"]
 ```
 
+   不想把 token 写进文件时，把 `token = ...` 换成 `token_env = "MCP_TOKEN_READONLY"`，从环境变量读取。
+
 6. 组装服务：
 
 ```go

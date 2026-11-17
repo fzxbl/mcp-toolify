@@ -77,6 +77,9 @@ identity_headers = ["X-MCP-User"]
 #     - name: token purpose, exposed to plugins as the channel id (an audit
 #       plugin records it) (required).
 #     - applicant: requester id, kept for traceability, not logged (required).
+#     - token_env: optional, read the token value from this environment variable
+#       instead of `token` (set exactly one). An unset or empty variable fails
+#       startup. Lets the file hold no secrets (ConfigMap / version control).
 #     - identity: optional, "fixed:<id>" pins Subject.ID for this token and wins
 #       over every request header (even with trust_identity_header on). Use it for
 #       service accounts / robots. Any other syntax fails startup.
@@ -93,6 +96,8 @@ identity_headers = ["X-MCP-User"]
 #       「不存在该 key」的工具也算匹配成功，忘记标注的新工具否则会被放行。
 #     - name：token 用途，作为接入通道标识暴露给插件（审计插件会记它）（必填）。
 #     - applicant：申请人，仅留档追溯、不进日志（必填）。
+#     - token_env：可选，从该环境变量读取 token 值，替代 `token`（两者只能配一个）。
+#       变量未设置或为空时启动失败。这样文件本身不含秘密，可放进 ConfigMap 或入库。
 #     - identity：可选，写成 "fixed:<id>" 即把该 token 的 Subject.ID 固定为该值，
 #       优先级高于任何请求头（即使开了 trust_identity_header）。适合服务号/机器人。
 #       写成其他形式一律启动失败。

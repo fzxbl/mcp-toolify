@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -15,7 +16,11 @@ import (
 
 // TokenConfig 是单个 token 的配置（对应 [[tokens]]）。
 type TokenConfig struct {
-	Token     string   `toml:"token"`
+	Token string `toml:"token"`
+	// TokenEnv 是存放 token 值的环境变量名，与 Token 二选一。
+	// 用它时配置文件本身不含秘密，可以放进 ConfigMap 或入库；token 值由 Secret 注入环境变量。
+	// 变量未设置或为空一律启动失败，不会退化成「这个通道没有 token」。
+	TokenEnv  string   `toml:"token_env"`
 	Name      string   `toml:"name"`      // 用途标识，进审计
 	Applicant string   `toml:"applicant"` // 申请人，仅配置内留痕
 	Allow     []string `toml:"allow"`     // selector 列表，OR
@@ -97,9 +102,9 @@ func NewTokenAuthz(cfg TokenAuthzConfig) (*TokenAuthz, error) {
 	}
 	seen := map[string]int{} // token 值 -> 首次出现的序号
 	for i, c := range cfg.Tokens {
-		tk := strings.TrimSpace(c.Token)
-		if tk == "" {
-			return nil, fmt.Errorf("tokens[%d] 缺少 token（必填）", i)
+		tk, err := resolveToken(c)
+		if err != nil {
+			return nil, fmt.Errorf("tokens[%d] %w", i, err)
 		}
 		if strings.TrimSpace(c.Name) == "" {
 			return nil, fmt.Errorf("tokens[%d] 缺少 name（token 用途标识，必填）", i)
@@ -115,7 +120,6 @@ func NewTokenAuthz(cfg TokenAuthzConfig) (*TokenAuthz, error) {
 			return nil, fmt.Errorf("tokens[%d] 的 name=%s 与前面的条目重复", i, c.Name)
 		}
 		r := &tokenRule{name: c.Name}
-		var err error
 		if r.identity, err = parseFixedIdentity(c.Identity); err != nil {
 			return nil, fmt.Errorf("tokens[%d] (name=%s) identity: %w", i, c.Name, err)
 		}
@@ -138,6 +142,27 @@ func NewTokenAuthz(cfg TokenAuthzConfig) (*TokenAuthz, error) {
 	}
 	az.logIdentityMode()
 	return az, nil
+}
+
+// resolveToken 取一条 [[tokens]] 的 token 值：token 与 token_env 恰好配置一个。
+// 错误信息只带变量名，绝不回显 token 值。
+func resolveToken(c TokenConfig) (string, error) {
+	envName := strings.TrimSpace(c.TokenEnv)
+	literal := strings.TrimSpace(c.Token)
+	switch {
+	case envName != "" && literal != "":
+		return "", fmt.Errorf("(name=%s) 的 token 与 token_env 只能配置一个", c.Name)
+	case envName != "":
+		tk := strings.TrimSpace(os.Getenv(envName))
+		if tk == "" {
+			return "", fmt.Errorf("(name=%s) token_env 指向的环境变量 %s 未设置或为空", c.Name, envName)
+		}
+		return tk, nil
+	case literal == "":
+		return "", fmt.Errorf("缺少 token（必填，或用 token_env 指定环境变量）")
+	default:
+		return literal, nil
+	}
 }
 
 // parseFixedIdentity 解析 [[tokens]].identity。空串表示未绑定固定身份；

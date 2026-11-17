@@ -486,3 +486,83 @@ func TestNeedsMissingKeyWarning(t *testing.T) {
 		}
 	}
 }
+
+// TestNewTokenAuthzTokenEnv 覆盖 [[tokens]].token_env：token 值从环境变量读取，
+// 这样 mcp.toml 本身不含秘密，可以放进 ConfigMap / 入库。
+func TestNewTokenAuthzTokenEnv(t *testing.T) {
+	const secret = "s3cr3t-from-env"
+
+	t.Run("从环境变量取 token", func(t *testing.T) {
+		t.Setenv("TOOLIFY_TEST_TOKEN", "  "+secret+"\n")
+		az, err := NewTokenAuthz(TokenAuthzConfig{Tokens: []TokenConfig{
+			{TokenEnv: "TOOLIFY_TEST_TOKEN", Name: "ro", Applicant: "zhangsan", Allow: []string{""}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name, ok := az.TokenName(secret); !ok || name != "ro" {
+			t.Errorf("TokenName(env 值) = %q, %v; want ro, true", name, ok)
+		}
+		if _, ok := az.TokenName("TOOLIFY_TEST_TOKEN"); ok {
+			t.Error("变量名本身不应成为可用 token")
+		}
+	})
+
+	t.Run("与字面 token 的重复检测照常生效", func(t *testing.T) {
+		t.Setenv("TOOLIFY_TEST_TOKEN", secret)
+		_, err := NewTokenAuthz(TokenAuthzConfig{Tokens: []TokenConfig{
+			{Token: secret, Name: "ro", Applicant: "zhangsan"},
+			{TokenEnv: "TOOLIFY_TEST_TOKEN", Name: "rw", Applicant: "lisi"},
+		}})
+		if err == nil || !strings.Contains(err.Error(), "与 tokens[0] 重复") {
+			t.Fatalf("err = %v, 应报重复", err)
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("错误信息回显了 token 值: %q", err)
+		}
+	})
+
+	errCases := []struct {
+		name string
+		env  *string // nil 表示不设置
+		cfg  TokenConfig
+		want string
+	}{
+		{
+			name: "环境变量未设置",
+			cfg:  TokenConfig{TokenEnv: "TOOLIFY_TEST_TOKEN_UNSET", Name: "ro", Applicant: "zhangsan"},
+			want: "环境变量 TOOLIFY_TEST_TOKEN_UNSET 未设置或为空",
+		},
+		{
+			name: "环境变量为空白",
+			env:  ptr("   "),
+			cfg:  TokenConfig{TokenEnv: "TOOLIFY_TEST_TOKEN", Name: "ro", Applicant: "zhangsan"},
+			want: "环境变量 TOOLIFY_TEST_TOKEN 未设置或为空",
+		},
+		{
+			name: "token 与 token_env 同时配置",
+			env:  ptr(secret),
+			cfg:  TokenConfig{Token: "literal", TokenEnv: "TOOLIFY_TEST_TOKEN", Name: "ro", Applicant: "zhangsan"},
+			want: "token 与 token_env 只能配置一个",
+		},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env != nil {
+				t.Setenv("TOOLIFY_TEST_TOKEN", *tc.env)
+			}
+			az, err := NewTokenAuthz(TokenAuthzConfig{Tokens: []TokenConfig{tc.cfg}})
+			if err == nil {
+				t.Fatalf("应当报错，got authz %v", az)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %q, 应含 %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "literal") {
+				t.Errorf("错误信息回显了 token 值: %q", err)
+			}
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

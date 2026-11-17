@@ -277,3 +277,47 @@ func TestLogSectionRejected(t *testing.T) {
 		t.Fatalf("err = %v, want startup failure naming [log]", err)
 	}
 }
+
+// TestRegistryTokenEnv：配置文件用 token_env 时，键被基座认领（不触发「无人认领」拒绝），
+// HTTP 层用环境变量里的值鉴权。
+func TestRegistryTokenEnv(t *testing.T) {
+	t.Setenv("TOOLIFY_TEST_REGISTRY_TOKEN", "t-from-env")
+	r := New(Config{ConfigPath: writeTokenConfig(t, `
+[[tokens]]
+token_env = "TOOLIFY_TEST_REGISTRY_TOKEN"
+name = "env-agent"
+applicant = "tester"
+allow = [""]
+`)}, func(s *mcp.Server, opts RegisterOptions) {})
+	h, _, err := r.Handlers()
+	if err != nil {
+		t.Fatalf("Handlers: %v", err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		auth string
+		want int // 0 表示「不是 401」
+	}{
+		{"Bearer t-from-env", 0},
+		{"Bearer TOOLIFY_TEST_REGISTRY_TOKEN", http.StatusUnauthorized},
+	} {
+		body := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`
+		req, _ := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Authorization", tc.auth)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		resp.Body.Close()
+		if tc.want == 0 && resp.StatusCode == http.StatusUnauthorized {
+			t.Errorf("%s: env token rejected with 401", tc.auth)
+		}
+		if tc.want != 0 && resp.StatusCode != tc.want {
+			t.Errorf("%s: status %d, want %d", tc.auth, resp.StatusCode, tc.want)
+		}
+	}
+}

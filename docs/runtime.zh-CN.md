@@ -82,7 +82,9 @@ r := toolify.New(toolify.Config{ConfigPath: "mcp.toml", Logger: glogAdapter{g.Lo
   并覆盖这些请求头；基座不据此实现按人授权。
 * `required_plugins` 是插件名数组，和 `Config.RequiredPlugins` 合并。
 * 每个 `[[tokens]]` 的 `token`、`name`、`applicant` 均必须非空；`token` 和
-  `name` 不能与其他条目重复。`allow` 和 `deny` 是 selector 字符串数组，
+  `name` 不能与其他条目重复。`token` 也可以换成 `token_env = "<环境变量名>"`，
+  从该环境变量读取 token 值（两者只能配一个；变量未设置或为空时启动失败），
+  这样配置文件不含秘密，可以放进 ConfigMap 或入库。`allow` 和 `deny` 是 selector 字符串数组，
   每条数组内为 OR。
 * `identity` 可选且只接受 `fixed:<非空 id>`。绑定后完全不读取请求身份头，即使
   `trust_identity_header` 开启；没有固定身份且不信任请求头时 `Subject.ID` 为空。
