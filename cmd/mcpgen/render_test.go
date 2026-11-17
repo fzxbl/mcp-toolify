@@ -279,3 +279,34 @@ func TestRenderAll_Impls(t *testing.T) {
 		t.Errorf("含方法工具时不应生成 RegisterAll\n%s", got)
 	}
 }
+
+// 可选参数：字段带 omitempty（jsonschema-go 据此排除出 required），并用
+// runtime.InputSchema 让可选字段接受 null；必填字段 tag 不变。
+func TestRender_Optional(t *testing.T) {
+	tmp := t.TempDir()
+	cands, err := parseCandidates("./testdata/case_optional")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := renderPackage(tmp, cands); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	data, _ := os.ReadFile(filepath.Join(tmp, "case_optional_gen.go"))
+	out := string(data)
+	for _, want := range []string{
+		"`json:\"query\" jsonschema:\"关键词\"`",
+		"`json:\"limit,omitempty\" jsonschema:\"返回条数，默认 10\"`",
+		"`json:\"from,omitempty\" jsonschema:\"起始日期\"`",
+		"`json:\"cats,omitempty\" jsonschema:\"分类过滤\"`",
+		"`json:\"strict\" jsonschema:\"是否严格匹配\"`",
+		"InputSchema: runtime.InputSchema[Case_optionalSearchInput](),",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	// 无可选参数的工具不设置 InputSchema，生成结果与以前一致。
+	if strings.Contains(out, "InputSchema[Case_optionalPlainInput]") {
+		t.Errorf("Plain should not set InputSchema:\n%s", out)
+	}
+}

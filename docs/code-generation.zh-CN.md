@@ -19,6 +19,7 @@
 | 标签 | `mcp:labels=k=v,k2=v2` | 给工具声明字符串标签。多个同名标记会合并；重复 key、空项、非法 key/value 会报错。 |
 | 参数绑定 | `mcp:bind=<param>:<Type>` | 为参数指定生成输入字段的具体 Go 类型，主要用于接口参数。多条标记用多行或 `;` 分隔。 |
 | 外部导入 | `mcp:import=<path>` | 把 import path 加入生成文件，供 `mcp:bind` 中的外部类型使用。多条标记或 `;` 分隔。 |
+| 可选参数 | `mcp:optional=<p1>,<p2>` | 把列出的形参（Go 形参名）标为可选：不进 required，并接受 `null`。指针形参无需标注，自动可选。多条标记会合并。见[可选参数](#可选参数)。 |
 | 参数说明 | `param: <name> — <description>` | 为输入字段生成 `jsonschema` 描述。分隔符也可以是 `-`。 |
 
 `mcp:labels` 的 `k=v` 以第一个 `=` 分隔；key 不能为空且不能包含
@@ -38,7 +39,7 @@
 func Lookup(id string) (Object, error) { /* ... */ }
 ```
 
-`mcp:tool` 之外的 `mcp:` 标记会被校验。未知标记、空的 `mcp:labels`
+`mcp:tool` 之外的 `mcp:` 标记会被校验。未知标记、空的 `mcp:labels` / `mcp:optional`
 都会使生成失败；报错包含源文件和行号。标记名区分大小写。参数说明只匹配函数实际
 存在的参数，未写说明不会补默认文本。
 
@@ -69,8 +70,8 @@ func Lookup(id string) (Object, error) { /* ... */ }
   | map / struct | `object` |
 
   `[]byte`、`time.Time`、`json.RawMessage` 等具体类型的 schema 由
-  `jsonschema-go` reflector 决定，不作为 mcpgen 自定义契约。生成器不自行添加
-  required 或业务约束，其他 schema 细节也以生成结果和 reflector 为准。
+  `jsonschema-go` reflector 决定，不作为 mcpgen 自定义契约。除[可选参数](#可选参数)外，
+  生成器不自行调整 required，也不添加业务约束，其他 schema 细节也以生成结果和 reflector 为准。
 
 `interface{}`（包括递归出现在指针、切片、数组、map 或结构体字段中的空接口）不能
 直接由 JSON 构造为具体 Go 值。未绑定时，生成器为输入结构设置
@@ -96,6 +97,34 @@ func Apply(patch interface{}) error { /* ... */ }
 `mcp:bind` 不会自动推断外部 import，也不会检查绑定名是否对应某个参数；未匹配的
 绑定不会产生输入字段。绑定类型必须能在生成文件中编译。非空接口若未绑定通常不能
 由 JSON Schema/反射正确构造，属于不支持的输入，应改为具体类型或显式绑定。
+
+## 可选参数
+
+默认每个参数都是必填（进入 schema 的 `required`）。以下参数为可选：
+
+* **指针形参自动可选**，例如 `limit *int`。没传或传 `null` 时函数收到 `nil`，
+  可以区分「没传」与「传了零值」。
+* **其他类型用 `mcp:optional=<p1>,<p2>` 显式声明**，按 Go 形参名填写；可写多行，
+  会合并。没传或传 `null` 时函数收到该类型的零值，适合「零值即默认值」的参数。
+
+可选参数的输入字段带 `,omitempty`（jsonschema-go 据此把它排除出 `required`），
+工具改用 `runtime.InputSchema[T]()` 设置 schema：在 `AnyInputSchema` 的基础上
+让顶层可选属性额外接受 `null`。没有可选参数的工具生成结果不变。
+
+```go
+// Search 搜索论文。
+//
+// param: query — 关键词
+// param: limit — 返回条数，默认 10
+// param: from — 起始日期 YYYY-MM-DD
+// param: categories — 分类过滤
+// mcp:tool
+// mcp:optional=limit,categories
+func Search(ctx context.Context, query string, limit int, from *string, categories []string) ([]Paper, error)
+```
+
+生成的 schema 中只有 `query` 是 required；`limit` 的类型为 `["null","integer"]`。
+`mcp:optional` 写了不存在的形参名（拼写错误、写成 JSON 名或 ctx）或值为空都会报错。
 
 ## ctx 参数
 
@@ -157,6 +186,7 @@ r := toolify.New(cfg, reg)
 | 可变参数 | `variadic parameter` | 改成切片参数。 |
 | 参数无名或为 `_`（首位 ctx 除外） | `unnamed parameter` | 给参数命名。 |
 | 两个参数首字母大写或 snake_case 后字段名/JSON 名相同 | `parameter name collision` | 改参数名。 |
+| `mcp:optional` 中的名字不是该函数的形参 | `mcp:optional: unknown parameter` | 按 Go 形参名填写。 |
 | `context.Context` 不在第一位 | `context.Context must be the first parameter` | 移到第一个参数。 |
 | 接收者类型未导出 | `unexported receiver type` | 导出该类型，或改成包级函数。 |
 | 泛型接收者 | `generic receiver type` | 改用非泛型的包装类型。 |

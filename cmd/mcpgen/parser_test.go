@@ -266,3 +266,54 @@ func TestParseCandidates_Ctx(t *testing.T) {
 		t.Errorf("Lookup params = %+v", cands[0].Params)
 	}
 }
+
+// 指针形参自动可选；值类型/切片须由 mcp:optional 显式标注（可多行聚合）；其余必填。
+func TestParseCandidates_Optional(t *testing.T) {
+	cands, err := parseCandidates("./testdata/case_optional")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]Candidate{}
+	for _, c := range cands {
+		byName[c.Name] = c
+	}
+	want := map[string]bool{"query": false, "limit": true, "from": true, "cats": true, "strict": false}
+	for _, p := range byName["Search"].Params {
+		w, ok := want[p.Name]
+		if !ok {
+			t.Errorf("unexpected param %q", p.Name)
+			continue
+		}
+		if p.Optional != w {
+			t.Errorf("param %s: Optional = %v, want %v", p.Name, p.Optional, w)
+		}
+	}
+	for _, p := range byName["Plain"].Params {
+		if p.Optional {
+			t.Errorf("Plain.%s: Optional = true, want false", p.Name)
+		}
+	}
+}
+
+func TestParseCandidates_BadOptional(t *testing.T) {
+	cases := []struct {
+		dir      string
+		wantPart string
+	}{
+		{"./testdata/case_bad_optional_unknown", `mcp:optional: unknown parameter "limt"`},
+		{"./testdata/case_empty_optional", "empty mcp:optional"},
+	}
+	for _, c := range cases {
+		_, err := parseCandidates(c.dir)
+		if err == nil {
+			t.Errorf("%s: want error, got nil", c.dir)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.wantPart) {
+			t.Errorf("%s: error = %v, want to contain %q", c.dir, err, c.wantPart)
+		}
+		if !strings.Contains(err.Error(), "foo.go:") {
+			t.Errorf("%s: error should carry file:line, got %v", c.dir, err)
+		}
+	}
+}

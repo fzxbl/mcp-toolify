@@ -17,7 +17,7 @@ import (
 // {{ .ToolName }} input
 type {{ .InputType }} struct {
 {{- range .InputFields }}
-	{{ .GoName }} {{ .GoType }} `json:"{{ .JSONName }}"{{ if .Description }} jsonschema:"{{ .Description }}"{{ end }}`
+	{{ .GoName }} {{ .GoType }} `json:"{{ .JSONName }}{{ if .OmitEmpty }},omitempty{{ end }}"{{ if .Description }} jsonschema:"{{ .Description }}"{{ end }}`
 {{- end }}
 }
 
@@ -41,8 +41,8 @@ func {{ .RegisterName }}(s *mcp.Server, opts runtime.RegisterOptions{{ range .Re
 		runtime.AddTool(s, &mcp.Tool{
 			Name:        "{{ .ToolName }}",
 			Description: {{ .DescriptionLit }},
-{{- if .NeedsInputSchema }}
-			InputSchema: runtime.AnyInputSchema[{{ .InputType }}](),
+{{- if .InputSchemaFunc }}
+			InputSchema: runtime.{{ .InputSchemaFunc }}[{{ .InputType }}](),
 {{- end }}
 		}, {{ .HandlerName }}{{ if .Recv }}(impl{{ .Recv }}){{ end }}, "{{ $.PkgName }}", {{ .LabelsLit }})
 	}

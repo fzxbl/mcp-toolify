@@ -20,6 +20,7 @@ var tmplFS embed.FS
 
 type fieldData struct {
 	GoName, GoType, JSONName, Description string
+	OmitEmpty                             bool // 可选参数：json tag 带 omitempty，jsonschema-go 据此排除出 required
 }
 
 type toolData struct {
@@ -31,12 +32,15 @@ type toolData struct {
 	OutputZero  string
 	OutputExpr  string
 
-	HasError         bool
-	CallExpr         string
-	DescriptionLit   string
-	LabelsLit        string // map[string]string{...} 或 nil
-	InputFields      []fieldData
-	NeedsInputSchema bool
+	HasError       bool
+	CallExpr       string
+	DescriptionLit string
+	LabelsLit      string // map[string]string{...} 或 nil
+	InputFields    []fieldData
+	// InputSchemaFunc 非空时显式设置 Tool.InputSchema: runtime.<InputSchemaFunc>[InputType]()。
+	// 含可选参数用 InputSchema（可选字段放开 null，兼含 interface{} 放宽）；
+	// 仅含 interface{} 入参沿用 AnyInputSchema，保持既有生成结果不变。
+	InputSchemaFunc string
 }
 
 type fileData struct {
@@ -190,6 +194,7 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 			GoType:      goType,
 			JSONName:    snakeCase(p.Name),
 			Description: sanitizeJSONSchemaDoc(p.Doc),
+			OmitEmpty:   p.Optional,
 		})
 		callArgs = append(callArgs, "in."+exportName(p.Name))
 	}
@@ -201,7 +206,13 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 			continue
 		}
 		if containsInterface(p.Type, map[string]bool{}) {
-			td.NeedsInputSchema = true
+			td.InputSchemaFunc = "AnyInputSchema"
+			break
+		}
+	}
+	for _, p := range c.Params {
+		if p.Optional {
+			td.InputSchemaFunc = "InputSchema"
 			break
 		}
 	}

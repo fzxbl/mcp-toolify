@@ -1,6 +1,10 @@
 package runtime
 
-import "github.com/google/jsonschema-go/jsonschema"
+import (
+	"slices"
+
+	"github.com/google/jsonschema-go/jsonschema"
+)
 
 // anyTypes 是 interface{} 字段在 JSON Schema 中的半受限类型联合：
 // 接受任意 JSON 值（对象/数组/字符串/数字/布尔/null），但显式列出类型，
@@ -76,4 +80,36 @@ func isUnrestricted(s *jsonschema.Schema) bool {
 		return false
 	}
 	return true
+}
+
+// InputSchema 反射出 T 的输入 schema，在 AnyInputSchema 的基础上再把顶层所有
+// 可选属性（不在 required 里，即 json tag 带 omitempty/omitzero 的字段）放宽为可 null。
+//
+// 生成器对含可选参数的工具用它设置 Tool.InputSchema：模型对可选参数常显式传 null，
+// 而 jsonschema-go 只给指针、切片加 "null"，值类型（int/string/bool…）不会。
+// null 解码进值类型字段得到零值，与「没传」对 handler 等价。
+func InputSchema[T any]() *jsonschema.Schema {
+	s := AnyInputSchema[T]()
+	for name, p := range s.Properties {
+		if p == nil || slices.Contains(s.Required, name) {
+			continue
+		}
+		allowNull(p)
+	}
+	return s
+}
+
+// allowNull 让节点额外接受 null；已接受 null 或无类型约束的节点不动。
+func allowNull(s *jsonschema.Schema) {
+	switch {
+	case s.Type != "":
+		if s.Type != "null" {
+			s.Types = []string{"null", s.Type}
+			s.Type = ""
+		}
+	case len(s.Types) > 0:
+		if !slices.Contains(s.Types, "null") {
+			s.Types = append([]string{"null"}, s.Types...)
+		}
+	}
 }

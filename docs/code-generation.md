@@ -17,6 +17,7 @@ Annotations must appear in the function's godoc (`//` comments). A tool needs at
 | Labels | `mcp:labels=k=v,k2=v2` | Declare string labels for the tool. Multiple markers are merged; duplicate keys, empty entries, and invalid keys/values are errors. |
 | Parameter binding | `mcp:bind=<param>:<Type>` | Specify the concrete Go type used for a generated input field, mainly for interface parameters. Separate multiple bindings with new lines or `;`. |
 | External import | `mcp:import=<path>` | Add an import path to the generated file for external types used by `mcp:bind`. Separate multiple imports with multiple markers or `;`. |
+| Optional parameters | `mcp:optional=<p1>,<p2>` | Mark the listed parameters (Go names) optional: excluded from `required` and also accepting `null`. Pointer parameters are optional automatically. Multiple markers are merged. See [Optional parameters](#optional-parameters). |
 | Parameter description | `param: <name> — <description>` | Generate a `jsonschema` description for an input field. `-` may also be used as the separator. |
 
 `mcp:labels` entries are split at the first `=`; the key must be non-empty and may not contain `= ! ( ) ,` or whitespace. A value may not contain `= ! ( ) ,`, but may contain spaces. `mcp:bind` is split at the first `:`. A bare type name resolves to `src.<Type>` from the source package; an expression containing a dot is used verbatim, such as `auth.User`. A binding only changes the generated input-field type; it does not change the original function signature.
@@ -33,7 +34,7 @@ Example:
 func Lookup(id string) (Object, error) { /* ... */ }
 ```
 
-Every `mcp:` marker other than `mcp:tool` is validated. Unknown markers and empty `mcp:labels` make generation fail; errors include the source file and line number. Marker names are case-sensitive. Parameter descriptions only match parameters that actually exist in the function; an omitted description does not add default text.
+Every `mcp:` marker other than `mcp:tool` is validated. Unknown markers and an empty `mcp:labels` / `mcp:optional` make generation fail; errors include the source file and line number. Marker names are case-sensitive. Parameter descriptions only match parameters that actually exist in the function; an omitted description does not add default text.
 
 ## Tool metadata and input schema
 
@@ -56,7 +57,7 @@ One input struct is generated for each function:
   | slice / array | `array` |
   | map / struct | `object` |
 
-  The schemas of concrete types such as `[]byte`, `time.Time`, and `json.RawMessage` are determined by the `jsonschema-go` reflector, not by an mcpgen-specific contract. The generator does not add `required` or business constraints; other schema details follow the generated result and the reflector.
+  The schemas of concrete types such as `[]byte`, `time.Time`, and `json.RawMessage` are determined by the `jsonschema-go` reflector, not by an mcpgen-specific contract. Apart from [optional parameters](#optional-parameters), the generator does not adjust `required` or add business constraints; other schema details follow the generated result and the reflector.
 
 An `interface{}` (including an empty interface nested recursively in a pointer, slice, array, map, or struct field) cannot be constructed from JSON directly as a concrete Go value. Without a binding, the generator uses `runtime.AnyInputSchema[T]()` for the input struct: an unconstrained node explicitly permits the six JSON types `object`, `array`, `string`, `number`, `boolean`, and `null`. This is only a schema union; the function still receives `interface{}`. If the interface needs a concrete structure, use:
 
@@ -76,6 +77,29 @@ func Apply(patch interface{}) error { /* ... */ }
 ```
 
 `mcp:bind` does not infer external imports and does not check whether the binding name corresponds to a parameter; an unmatched binding generates no input field. The binding type must compile in the generated file. A non-empty interface without a binding generally cannot be constructed correctly by JSON Schema/reflection and is unsupported input; use a concrete type or an explicit binding.
+
+## Optional parameters
+
+By default every parameter is required (listed in the schema's `required`). A parameter is optional when:
+
+* **It is a pointer**, e.g. `limit *int`. This is automatic. When the argument is omitted or `null`, the function receives `nil`, so it can tell "not passed" apart from "passed the zero value".
+* **It is named in `mcp:optional=<p1>,<p2>`** (Go parameter names; multiple markers are merged). When omitted or `null`, the function receives the type's zero value; use this when the zero value means "use the default".
+
+The input field of an optional parameter carries `,omitempty` (jsonschema-go uses it to leave the field out of `required`), and the tool's schema is set with `runtime.InputSchema[T]()`, which extends `AnyInputSchema` by letting every top-level optional property also accept `null`. Tools without optional parameters generate exactly the same code as before.
+
+```go
+// Search searches papers.
+//
+// param: query — keywords
+// param: limit — max results, default 10
+// param: from — start date YYYY-MM-DD
+// param: categories — category filter
+// mcp:tool
+// mcp:optional=limit,categories
+func Search(ctx context.Context, query string, limit int, from *string, categories []string) ([]Paper, error)
+```
+
+Only `query` is required in the generated schema; `limit` has type `["null","integer"]`. Naming a parameter that does not exist in `mcp:optional` (a typo, the JSON name, or ctx), or leaving the marker empty, is an error.
 
 ## Context parameter
 
@@ -137,6 +161,7 @@ The following are rejected at generation time, with `file:line` in the message, 
 | Variadic parameter | `variadic parameter` | Use a slice parameter. |
 | Unnamed or `_` parameter (other than a leading ctx) | `unnamed parameter` | Name the parameter. |
 | Two parameters with the same field/JSON name after capitalization or snake_case | `parameter name collision` | Rename a parameter. |
+| A name in `mcp:optional` is not a parameter of the function | `mcp:optional: unknown parameter` | Use the Go parameter name. |
 | `context.Context` not first | `context.Context must be the first parameter` | Move it to the first position. |
 | Unexported receiver type | `unexported receiver type` | Export the type, or use a package function. |
 | Generic receiver type | `generic receiver type` | Use a non-generic wrapper type. |

@@ -21,6 +21,9 @@ type Param struct {
 	// 由函数上的 mcp:bind=<param>:<Type> 标记提供，形如 "auth.User" / "src.Label"，
 	// 已是生成文件可用的类型表达式。
 	BindType string
+	// Optional 为 true 时该参数不进 required，且接受 null（缺省/null 时函数拿到零值）。
+	// 指针形参自动可选；值类型/切片等由函数上的 mcp:optional=<p1>,<p2> 显式声明。
+	Optional bool
 }
 
 // Result 描述一个返回值。
@@ -123,6 +126,10 @@ func buildCandidate(pkg *packages.Package, fn *ast.FuncDecl) (Candidate, error) 
 	if v, ok := markers["labels"]; ok && strings.TrimSpace(v) == "" {
 		return cand, fmt.Errorf("%s", "empty mcp:labels: 写了标记就必须给出至少一个 k=v")
 	}
+	// 同理，`// mcp:optional=` 为空多半是漏写了形参名。
+	if v, ok := markers["optional"]; ok && strings.TrimSpace(v) == "" {
+		return cand, fmt.Errorf("%s", "empty mcp:optional: 写了标记就必须给出至少一个形参名")
+	}
 	labels, err := parseLabels(markers["labels"])
 	if err != nil {
 		return cand, err
@@ -161,13 +168,51 @@ func buildCandidate(pkg *packages.Package, fn *ast.FuncDecl) (Candidate, error) 
 		if bt, ok := cand.Binds[p.Name()]; ok {
 			param.BindType = resolveBindType(bt)
 		}
+		// 指针形参天然表达「可以不传」，自动视为可选。
+		if _, ok := p.Type().(*types.Pointer); ok {
+			param.Optional = true
+		}
 		cand.Params = append(cand.Params, param)
+	}
+	if err := applyOptional(cand.Params, markers["optional"]); err != nil {
+		return cand, err
 	}
 	for i := 0; i < sig.Results().Len(); i++ {
 		r := sig.Results().At(i)
 		cand.Returns = append(cand.Returns, Result{Name: r.Name(), Type: r.Type()})
 	}
 	return cand, nil
+}
+
+// applyOptional 按 mcp:optional=<p1>,<p2> 把对应形参标为可选。名字按 Go 形参名精确匹配；
+// 写了不存在的名字（拼错、写成 JSON 名或 ctx）必须报错：静默忽略会让参数仍是必填，
+// 而作者以为已经放开了。
+func applyOptional(params []Param, raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	for _, name := range strings.Split(raw, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		found := false
+		for i := range params {
+			if params[i].Name == name {
+				params[i].Optional = true
+				found = true
+				break
+			}
+		}
+		if !found {
+			valid := make([]string, 0, len(params))
+			for _, p := range params {
+				valid = append(valid, p.Name)
+			}
+			return fmt.Errorf("mcp:optional: unknown parameter %q (按 Go 形参名填写，可选: %s)", name, strings.Join(valid, ", "))
+		}
+	}
+	return nil
 }
 
 // resolveBindType 把 mcp:bind 里写的类型名转成生成文件可用的类型表达式。
@@ -227,13 +272,13 @@ func parseDoc(g *ast.CommentGroup) (desc, detail string, params map[string]strin
 				markers[rest] = ""
 			} else {
 				key, val := rest[:eq], rest[eq+1:]
-				// bind / import / labels 可出现多次：bind/import 用 ';' 聚合，
-				// labels 用 ',' 聚合（与单行多 label 写法同构）。多行写成同一个 key
+				// bind / import / labels / optional 可出现多次：bind/import 用 ';' 聚合，
+				// labels/optional 用 ',' 聚合（与单行多项写法同构）。多行写成同一个 key
 				// 时由 parseLabels 的 duplicate-key 检查拦下，不会静默覆盖。
 				switch {
 				case (key == "bind" || key == "import") && markers[key] != "":
 					markers[key] += ";" + val
-				case key == "labels" && markers[key] != "":
+				case (key == "labels" || key == "optional") && markers[key] != "":
 					markers[key] += "," + val
 				default:
 					markers[key] = val
@@ -265,7 +310,7 @@ func parseDoc(g *ast.CommentGroup) (desc, detail string, params map[string]strin
 // 白名单而非黑名单：拼错（mcp:label=）、大小写不符（mcp:Labels=）或已废弃的标记
 // 若被静默忽略，工具会带着"标签凭空消失"的样子生成出来，无从察觉。
 var knownMarkers = map[string]bool{
-	"tool": true, "name": true, "labels": true, "bind": true, "import": true,
+	"tool": true, "name": true, "labels": true, "bind": true, "import": true, "optional": true,
 }
 
 // checkMarkers 校验 godoc 里的 mcp: 标记名；不在当前契约内的标记一律报错。
@@ -277,7 +322,7 @@ func checkMarkers(markers map[string]string) error {
 	sort.Strings(keys) // 多个未知标记时报错稳定，便于测试与复现
 	for _, k := range keys {
 		if !knownMarkers[k] {
-			return fmt.Errorf("unknown marker mcp:%s (known: bind, import, labels, name, tool)", k)
+			return fmt.Errorf("unknown marker mcp:%s (known: bind, import, labels, name, optional, tool)", k)
 		}
 	}
 	return nil

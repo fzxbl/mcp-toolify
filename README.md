@@ -130,6 +130,7 @@ Annotations are written in the godoc comment of an exported function:
 - `mcp:labels=k=v,k2=v2`: attach opaque labels used by registration filters, token admission, and plugins.
 - `mcp:bind=<param>:<Type>`: bind an interface parameter to a concrete type that can be built from JSON.
 - `mcp:import=<path>`: import a package needed by a `mcp:bind` type.
+- `mcp:optional=<p1>,<p2>`: make the listed parameters optional (not required, `null` accepted). Pointer parameters are optional automatically.
 - `param: <name> — <description>`: add a description to the generated JSON Schema parameter.
   Labels are opaque key-value pairs. The base does not assign meaning to custom keys. `name` and `pkg` are built-in projected labels; matching overwrites tool-provided values for those keys, so they should not be set manually.
   Selectors use Kubernetes-style semantics: conditions in one selector are ANDed, selector entries in a list are ORed, and `!=` and `notin` also match missing keys. An empty selector matches every tool. See the [code generation documentation](docs/code-generation.md) for the complete generation behavior.
