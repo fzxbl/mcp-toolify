@@ -59,6 +59,11 @@ func {{ .RegisterName }}(s *mcp.Server, opts runtime.RegisterOptions{{ range .Re
 {{- if .TextOutput }}
 	return runtime.ToolJSONText({{ .ValueExpr }}), {{ .OutputZero }}, nil
 {{- else }}
+{{- if .NilZero }}
+	if out == nil {
+		return nil, {{ .NilZero }}, nil
+	}
+{{- end }}
 	return nil, {{ .OutputExpr }}, nil
 {{- end }}
 {{- end -}}

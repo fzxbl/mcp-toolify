@@ -35,6 +35,9 @@ type toolData struct {
 	// 不下发 structuredContent；ValueExpr 是未包 {"result": ...} 的返回值表达式。
 	TextOutput bool
 	ValueExpr  string
+	// NilZero 非空时（返回 *struct / map 直出），out 为 nil 先归一为该表达式（零值 / 空 map），
+	// 保证 structuredContent 始终是 object，而不是 JSON null。
+	NilZero string
 
 	HasError       bool
 	CallExpr       string
@@ -235,8 +238,8 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 			td.HasError = true
 			td.CallExpr = fmt.Sprintf("callErr := %s(%s)", callExpr(c), strings.Join(callArgs, ", "))
 		} else {
-			// MCP 规范：structuredContent 必须是 JSON object，
-			// 因此把任意返回值统一包成 {"result": ...}。
+			// MCP 规范：structuredContent 必须是 JSON object。会编码成 object 的返回值
+			// 直接下发，其余包成 {"result": ...}，见 setSingleOutput。
 			//
 			// OutputType 用 any（而非 map[string]any）：避免 SDK 派生 outputSchema。
 			// 一旦声明 outputSchema，严格客户端会要求每次结果都带合规 structuredContent，
@@ -244,16 +247,14 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 			// 成功时仍照常填充 structuredContent，对空结果天然宽容。
 			td.OutputType = "any"
 			td.OutputZero = "nil"
-			td.OutputExpr = `map[string]any{"result": out}`
-			td.ValueExpr = "out"
+			td.setSingleOutput(c.Returns[0].Type, srcPkgPath, imps)
 			td.CallExpr = fmt.Sprintf("out := %s(%s)", callExpr(c), strings.Join(callArgs, ", "))
 		}
 	case 2:
 		if isErrorType(c.Returns[1].Type) {
 			td.OutputType = "any"
 			td.OutputZero = "nil"
-			td.OutputExpr = `map[string]any{"result": out}`
-			td.ValueExpr = "out"
+			td.setSingleOutput(c.Returns[0].Type, srcPkgPath, imps)
 			td.HasError = true
 			td.CallExpr = fmt.Sprintf("out, callErr := %s(%s)", callExpr(c), strings.Join(callArgs, ", "))
 		} else {
@@ -267,6 +268,44 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 	// 解析期已保证 text 输出的工具必有非 error 返回值（ValueExpr 非空）。
 	td.TextOutput = c.Output == "text"
 	return td, nil
+}
+
+// setSingleOutput 设置单个返回值 out 的输出表达式。结构化模式下按静态类型决定形状，
+// 同一工具的 structuredContent 形状不随数据变化：
+//   - 会编码成 JSON object 的类型（struct、*struct、map，且没有自定义 JSON/Text 编码）
+//     直接下发；*struct / map 为 nil 时先归一为零值 / 空 map；
+//   - 其余（切片、数组、基本类型、interface、自定义编码的类型如 time.Time）包成 {"result": out}。
+func (td *toolData) setSingleOutput(t types.Type, srcPkgPath string, imps map[string]struct{}) {
+	td.ValueExpr = "out"
+	td.OutputExpr = `map[string]any{"result": out}`
+	if hasCustomJSON(t) {
+		return
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Struct:
+		td.OutputExpr = "out"
+	case *types.Map:
+		td.OutputExpr = "out"
+		td.NilZero = typeExpr(t, srcPkgPath, imps) + "{}"
+	case *types.Pointer:
+		elem := u.Elem()
+		if _, ok := elem.Underlying().(*types.Struct); ok && !hasCustomJSON(elem) {
+			td.OutputExpr = "out"
+			td.NilZero = typeExpr(elem, srcPkgPath, imps) + "{}"
+		}
+	}
+}
+
+// hasCustomJSON 报告类型是否自定义了 JSON 编码（MarshalJSON / MarshalText）。
+// 非指针类型按 *T 的方法集判断（包含值与指针接收者的方法、以及嵌入字段提升的方法），
+// 宁可多判为「自定义」而退回包装，也不把可能编码成非 object 的值直接下发。
+func hasCustomJSON(t types.Type) bool {
+	mt := t
+	if _, isPtr := t.Underlying().(*types.Pointer); !isPtr {
+		mt = types.NewPointer(t)
+	}
+	ms := types.NewMethodSet(mt)
+	return ms.Lookup(nil, "MarshalJSON") != nil || ms.Lookup(nil, "MarshalText") != nil
 }
 
 // labelsLit 把 labels 渲染成 Go map 字面量，key 按字典序保证生成结果稳定。

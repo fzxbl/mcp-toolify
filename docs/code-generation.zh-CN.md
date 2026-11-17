@@ -202,13 +202,32 @@ r := toolify.New(cfg, reg)
 wrapper 的 handler 直接调用源函数。返回值规则如下：
 
 * 无返回值：结果为空；
-* 一个非 `error` 返回值：包装为 `{"result": <value>}`；
+* 一个非 `error` 返回值：按下文「值的输出形状」输出；
 * 只有一个 `error` 返回值：成功结果为空，非 nil error 转为 MCP 工具错误；
-* 两个返回值且第二个是 `error`：第一个值包装为 `{"result": <value>}`；
+* 两个返回值且第二个是 `error`：第一个值按「值的输出形状」输出；
 * 多个返回值：包装为 map。命名返回值使用 snake_case 作为 key；未命名或 `_`
   使用 `result0`、`result1` 等。末位是 `error` 时不放入 map，非 nil error 转为
   MCP 工具错误；
 * 两个或更多非 error 返回值也按上述 map 规则处理。
+
+**值的输出形状。** 结果写入 structuredContent，同一份 JSON 也作为文本放进 `content`。
+MCP 要求 structuredContent 必须是 JSON object，生成器按返回值的**静态类型**决定形状，
+同一工具的形状不随数据变化：
+
+| 返回类型 | structuredContent |
+| --- | --- |
+| struct 值 | 直接下发该对象 |
+| `*struct` | 直接下发；nil 时下发该 struct 的零值 |
+| map | 直接下发；nil 时下发 `{}` |
+| 切片、数组、基本类型、interface | `{"result": <value>}` |
+| 定义了 `MarshalJSON` / `MarshalText` 的类型（含 `time.Time`，按 `*T` 的方法集判断） | `{"result": <value>}` |
+
+推荐工具返回具名 struct（带 json tag），例如 `SearchResult{Hits []SearchHit; Total int}`，
+而不是裸的 `[]SearchHit`：输出就是该对象本身，没有 `result` 这一层；以后增加
+`total`、`next_cursor` 等字段不破坏兼容；字段名也让模型更容易理解结果。
+
+> 兼容性：v0.8.0 之前所有单个返回值都包成 `{"result": ...}`。返回 struct / `*struct` / map
+> 的工具升级后 structuredContent 少了这一层，按 `structuredContent.result` 取值的调用方需要调整。
 
 生成的 handler 将业务 `error` 作为 MCP `CallToolResult` 的错误结果，而不是返回
 协议级 error。生成代码还包括每个源包的 `Register_<Package>` 和总的

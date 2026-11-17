@@ -350,3 +350,61 @@ func TestRender_OutputText(t *testing.T) {
 		t.Errorf("Status: error path changed:\n%s", handler("Status"))
 	}
 }
+
+// 默认结构化输出：会编码成 JSON object 的返回类型（struct / *struct / map，且无自定义编码）
+// 直接作为 structuredContent；其余类型包 {"result": ...}；mcp:output=text 优先。
+func TestRender_OutputObject(t *testing.T) {
+	tmp := t.TempDir()
+	cands, err := parseCandidates("./testdata/case_output_object")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := renderPackage(tmp, cands); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	data, _ := os.ReadFile(filepath.Join(tmp, "case_output_object_gen.go"))
+	out := string(data)
+	handler := func(name string) string {
+		i := strings.Index(out, "func handle_case_output_object_"+name+"(")
+		if i < 0 {
+			t.Fatalf("handler %s not found:\n%s", name, out)
+		}
+		rest := out[i:]
+		if j := strings.Index(rest[1:], "\nfunc "); j >= 0 {
+			rest = rest[:j+1]
+		}
+		return rest
+	}
+	const wrapped = `return nil, map[string]any{"result": out}, nil`
+	const direct = `return nil, out, nil`
+	cases := []struct {
+		name    string
+		want    []string
+		notWant []string
+	}{
+		{"Obj", []string{direct}, []string{wrapped}},
+		{"ObjNoErr", []string{direct}, []string{wrapped}},
+		{"Ptr", []string{"if out == nil {", "return nil, src.Thing{}, nil", direct}, []string{wrapped}},
+		{"Map", []string{"if out == nil {", "return nil, map[string]int{}, nil", direct}, []string{wrapped}},
+		{"List", []string{wrapped}, []string{direct}},
+		{"Named", []string{wrapped}, []string{direct}},
+		{"When", []string{wrapped}, []string{direct}},
+		{"Cust", []string{wrapped}, []string{direct}},
+		{"CustPtr", []string{wrapped}, []string{direct}},
+		{"Any", []string{wrapped}, []string{direct}},
+		{"Text", []string{"return runtime.ToolJSONText(out), nil, nil"}, []string{direct, wrapped}},
+	}
+	for _, c := range cases {
+		h := handler(c.name)
+		for _, w := range c.want {
+			if !strings.Contains(h, w) {
+				t.Errorf("%s: missing %q in:\n%s", c.name, w, h)
+			}
+		}
+		for _, nw := range c.notWant {
+			if strings.Contains(h, nw) {
+				t.Errorf("%s: unexpected %q in:\n%s", c.name, nw, h)
+			}
+		}
+	}
+}

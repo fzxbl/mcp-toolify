@@ -177,11 +177,25 @@ The following are rejected at generation time, with `file:line` in the message, 
 The wrapper handler calls the source function directly. Return-value rules:
 
 * No return values: the result is empty.
-* One non-`error` return value: wrap it as `{"result": <value>}`.
+* One non-`error` return value: emitted as described in "Output shape of a value" below.
 * A single `error` return value: success has an empty result; a non-nil error becomes an MCP tool error.
-* Two return values whose second value is `error`: wrap the first value as `{"result": <value>}`.
+* Two return values whose second value is `error`: the first value is emitted as described in "Output shape of a value".
 * Multiple return values: wrap them in a map. Named return values use snake_case keys; unnamed or `_` returns use `result0`, `result1`, and so on. If the last value is `error`, omit it from the map and turn a non-nil error into an MCP tool error.
 * Two or more non-error return values also follow the map rule above.
+
+**Output shape of a value.** The result is written to structuredContent, and the same JSON is also placed in `content` as text. MCP requires structuredContent to be a JSON object; the generator picks the shape from the return value's **static type**, so a tool's shape never depends on the data:
+
+| Return type | structuredContent |
+| --- | --- |
+| struct value | the object itself |
+| `*struct` | the object itself; the struct's zero value when nil |
+| map | the object itself; `{}` when nil |
+| slice, array, basic type, interface | `{"result": <value>}` |
+| a type with `MarshalJSON` / `MarshalText` (including `time.Time`; judged by the method set of `*T`) | `{"result": <value>}` |
+
+Prefer returning a named struct with json tags, e.g. `SearchResult{Hits []SearchHit; Total int}`, over a bare `[]SearchHit`: the output is the object itself without a `result` layer, fields such as `total` or `next_cursor` can be added later without breaking callers, and field names help the model understand the result.
+
+> Compatibility: before v0.8.0 every single return value was wrapped as `{"result": ...}`. Tools returning a struct, `*struct`, or map lose that layer in structuredContent after upgrading; callers reading `structuredContent.result` must be adjusted.
 
 A generated handler represents a business `error` as the error result of the MCP `CallToolResult`, rather than as a protocol-level error. Generated code also includes `Register_<Package>` for each source package and a global `all_gen.go`; registration filters tools through `RegisterOptions.Allow` and records tool labels in the runtime registry.
 
