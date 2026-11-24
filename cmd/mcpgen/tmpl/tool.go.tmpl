@@ -40,7 +40,7 @@ func {{ .RegisterName }}(s *mcp.Server, opts runtime.RegisterOptions{{ range .Re
 	if opts.Allow("{{ $.PkgName }}", {{ .LabelsLit }}) {
 		runtime.AddTool(s, &mcp.Tool{
 			Name:        "{{ .ToolName }}",
-			Description: {{ .DescriptionLit }},
+			Description: {{ .DescriptionLit }}{{ if .OutputShape }} + runtime.OutputDesc[{{ .OutputShape }}](){{ end }},
 {{- if .InputSchemaFunc }}
 			InputSchema: runtime.{{ .InputSchemaFunc }}[{{ .InputType }}](),
 {{- end }}

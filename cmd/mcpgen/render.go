@@ -38,6 +38,10 @@ type toolData struct {
 	// NilZero 非空时（返回 *struct / map 直出），out 为 nil 先归一为该表达式（零值 / 空 map），
 	// 保证 structuredContent 始终是 object，而不是 JSON null。
 	NilZero string
+	// OutputShape 非空时 Description 追加 runtime.OutputDesc[OutputShape]()：
+	// 与 handler 实际输出 JSON 同形的类型（直出为返回类型本身，包 result /
+	// 多返回值为匿名 struct），字段说明取自其 jsonschema tag。
+	OutputShape string
 
 	HasError       bool
 	CallExpr       string
@@ -259,14 +263,17 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 			td.CallExpr = fmt.Sprintf("out, callErr := %s(%s)", callExpr(c), strings.Join(callArgs, ", "))
 		} else {
 			// 两个非 error 返回值：按返回变量名打包成 map。
-			td.buildMultiReturn(c)
+			td.buildMultiReturn(c, srcPkgPath, imps)
 		}
 	default:
 		// >2 返回值：按返回变量名打包成 map，末位若为 error 单独处理。
-		td.buildMultiReturn(c)
+		td.buildMultiReturn(c, srcPkgPath, imps)
 	}
 	// 解析期已保证 text 输出的工具必有非 error 返回值（ValueExpr 非空）。
 	td.TextOutput = c.Output == "text"
+	if td.TextOutput && len(c.Returns) > 0 && !isErrorType(c.Returns[0].Type) && len(c.Returns) <= 2 {
+		td.OutputShape = typeExpr(c.Returns[0].Type, srcPkgPath, imps)
+	}
 	return td, nil
 }
 
@@ -278,6 +285,14 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 func (td *toolData) setSingleOutput(t types.Type, srcPkgPath string, imps map[string]struct{}) {
 	td.ValueExpr = "out"
 	td.OutputExpr = `map[string]any{"result": out}`
+	defer func() {
+		te := typeExpr(t, srcPkgPath, imps)
+		if td.OutputExpr == "out" {
+			td.OutputShape = te
+		} else {
+			td.OutputShape = "struct{ R0 " + te + " `json:\"result\"` }"
+		}
+	}()
 	if hasCustomJSON(t) {
 		return
 	}
@@ -326,7 +341,7 @@ func labelsLit(labels map[string]string) string {
 }
 
 // buildMultiReturn 把多个返回值（可能末位是 error）打包成 map[string]any。
-func (td *toolData) buildMultiReturn(c Candidate) {
+func (td *toolData) buildMultiReturn(c Candidate, srcPkgPath string, imps map[string]struct{}) {
 	n := len(c.Returns)
 	hasErr := n > 0 && isErrorType(c.Returns[n-1].Type)
 	valCount := n
@@ -335,6 +350,7 @@ func (td *toolData) buildMultiReturn(c Candidate) {
 	}
 	var lhs []string
 	var entries []string
+	var shapeFields []string // 与 entries 同 key，供 OutputDesc 推导形状
 	for i := 0; i < valCount; i++ {
 		v := fmt.Sprintf("r%d", i)
 		lhs = append(lhs, v)
@@ -343,7 +359,9 @@ func (td *toolData) buildMultiReturn(c Candidate) {
 			key = fmt.Sprintf("result%d", i)
 		}
 		entries = append(entries, fmt.Sprintf("%q: %s", key, v))
+		shapeFields = append(shapeFields, fmt.Sprintf("R%d %s `json:%q`", i, typeExpr(c.Returns[i].Type, srcPkgPath, imps), key))
 	}
+	td.OutputShape = "struct{ " + strings.Join(shapeFields, "; ") + " }"
 	if hasErr {
 		lhs = append(lhs, "callErr")
 		td.HasError = true

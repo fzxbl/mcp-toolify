@@ -27,8 +27,10 @@ func handle_case_simple_GetThing(ctx context.Context, req *mcp.CallToolRequest, 
 func Register_Case_simple(s *mcp.Server, opts runtime.RegisterOptions) {
 	if opts.Allow("case_simple", nil) {
 		runtime.AddTool(s, &mcp.Tool{
-			Name:        "case_simple.get_thing",
-			Description: "查询某个对象。",
+			Name: "case_simple.get_thing",
+			Description: "查询某个对象。" + runtime.OutputDesc[struct {
+				R0 string `json:"result"`
+			}](),
 		}, handle_case_simple_GetThing, "case_simple", nil)
 	}
 }
