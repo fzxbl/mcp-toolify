@@ -5,6 +5,7 @@ import (
 	"go/format"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -26,7 +27,7 @@ func TestRender_Simple(t *testing.T) {
 	out := string(data)
 	for _, want := range []string{
 		"DO NOT EDIT",
-		`Name:        "case_simple.get_thing"`,
+		`"case_simple.get_thing",`,
 		`type Case_simpleGetThingInput struct`,
 		`Verbose bool`,
 		// 成功路径直接返回 structured 结果（spill 已移出基座，改由插件承接）
@@ -140,7 +141,8 @@ func TestLabelsLit(t *testing.T) {
 }
 
 // TestRender_FunctionOnlyOutputUnchanged 只有包级函数的包，生成产物必须与
-// 改动前逐字节一致（golden 由 ctx/方法支持之前的生成器产出）。
+// golden 逐字节一致（golden 由 ctx/方法支持之前的生成器产出，之后仅追加了
+// Description 上的 runtime.OutputDesc 调用）。
 func TestRender_FunctionOnlyOutputUnchanged(t *testing.T) {
 	tmp := t.TempDir()
 	cands, err := parseCandidates("./testdata/case_simple")
@@ -406,5 +408,103 @@ func TestRender_OutputObject(t *testing.T) {
 				t.Errorf("%s: unexpected %q in:\n%s", c.name, nw, h)
 			}
 		}
+	}
+}
+
+// renderGen 解析 testdata 下的包并渲染，返回生成文件内容。
+func renderGen(t *testing.T, dir string) string {
+	t.Helper()
+	tmp := t.TempDir()
+	cands, err := parseCandidates("./testdata/" + dir)
+	if err != nil {
+		t.Fatalf("parse %s: %v", dir, err)
+	}
+	if err := renderPackage(tmp, cands); err != nil {
+		t.Fatalf("render %s: %v", dir, err)
+	}
+	data, err := os.ReadFile(filepath.Join(tmp, dir+"_gen.go"))
+	if err != nil {
+		t.Fatalf("read gen %s: %v", dir, err)
+	}
+	return string(data)
+}
+
+// descLine 返回生成代码中工具 tool 的 mcp.Tool 字面量（从 Name 到 handler 参数之前），
+// 匿名 struct 形状会被 gofmt 拆成多行，因此按区段而非单行取。
+func descLine(t *testing.T, out, tool string) string {
+	t.Helper()
+	m := regexp.MustCompile(`Name:\s+"` + regexp.QuoteMeta(tool) + `",`).FindStringIndex(out)
+	if m == nil {
+		t.Fatalf("tool %s not found:\n%s", tool, out)
+	}
+	rest := out[m[0]:]
+	if j := strings.Index(rest, "}, handle_"); j >= 0 {
+		rest = rest[:j]
+	}
+	if !strings.Contains(rest, "Description:") {
+		t.Fatalf("tool %s: no Description in %q", tool, rest)
+	}
+	return rest
+}
+
+// TestRender_OutputDescShape 返回字段说明：Description 追加 runtime.OutputDesc[形状类型]()，
+// 形状类型与 handler 实际输出的 JSON 同形。
+func TestRender_OutputDescShape(t *testing.T) {
+	obj := renderGen(t, "case_output_object")
+	cases := []struct {
+		tool string
+		want []string
+	}{
+		{"case_output_object.obj", []string{"+ runtime.OutputDesc[src.Thing]()"}},
+		{"case_output_object.obj_no_err", []string{"+ runtime.OutputDesc[src.Thing]()"}},
+		{"case_output_object.ptr", []string{"+ runtime.OutputDesc[*src.Thing]()"}},
+		{"case_output_object.map", []string{"+ runtime.OutputDesc[map[string]int]()"}},
+		{"case_output_object.list", []string{"runtime.OutputDesc[struct {", "[]src.Thing", "`json:\"result\"`"}},
+		{"case_output_object.when", []string{"runtime.OutputDesc[struct {", "time.Time", "`json:\"result\"`"}},
+		{"case_output_object.text", []string{"+ runtime.OutputDesc[src.Thing]()"}},
+	}
+	for _, c := range cases {
+		line := descLine(t, obj, c.tool)
+		for _, w := range c.want {
+			if !strings.Contains(line, w) {
+				t.Errorf("%s: Description 行缺少 %q\n%s", c.tool, w, line)
+			}
+		}
+	}
+	if !strings.Contains(obj, "\t\"time\"\n") {
+		t.Errorf("case_output_object 生成文件缺少 time import")
+	}
+
+	// 标量包装（{"result": string}）不可能带字段说明，OutputDesc 恒空，不应生成调用。
+	simple := descLine(t, renderGen(t, "case_simple"), "case_simple.get_thing")
+	if strings.Contains(simple, "OutputDesc") {
+		t.Errorf("get_thing: 标量包装不应生成 OutputDesc\n%s", simple)
+	}
+
+	pair := descLine(t, renderGen(t, "case_ctx"), "case_ctx.pair")
+	for _, w := range []string{"runtime.OutputDesc[struct {", "`json:\"a\"`", "`json:\"b\"`"} {
+		if !strings.Contains(pair, w) {
+			t.Errorf("pair: Description 行缺少 %q\n%s", w, pair)
+		}
+	}
+
+	if ml := renderGen(t, "case_multiline"); strings.Contains(ml, "OutputDesc") {
+		t.Errorf("仅返回 error 的工具不应生成 OutputDesc:\n%s", ml)
+	}
+
+	// text + 恰好两个非 error 返回值：OutputDesc 形状必须是实际输出的 map
+	// （含两个 key），不能被覆盖成只有第一个返回值的类型。
+	duo := descLine(t, renderGen(t, "case_output_text"), "case_output_text.duo")
+	for _, w := range []string{"runtime.OutputDesc[struct {", "`json:\"p\"`", "`json:\"extra\"`"} {
+		if !strings.Contains(duo, w) {
+			t.Errorf("duo: Description 行缺少 %q\n%s", w, duo)
+		}
+	}
+
+	// 返回未导出类型的工具：OutputShape 无法从生成包引用该类型，一律跳过，
+	// 既不生成 OutputDesc，也不把 src.<未导出> 写进生成代码（否则无法编译）。
+	unexp := renderGen(t, "case_output_unexported")
+	if strings.Contains(unexp, "OutputDesc") {
+		t.Errorf("返回未导出类型的工具不应生成 OutputDesc:\n%s", unexp)
 	}
 }

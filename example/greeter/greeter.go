@@ -9,6 +9,7 @@ package greeter
 import (
 	"context"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/fzxbl/mcp-toolify/runtime"
 )
@@ -40,6 +41,22 @@ func Greet(name string, excited bool) (string, error) {
 // mcp:labels=capability=read,risk=none
 func AddNumbers(a int, b int) (sum int) {
 	return a + b
+}
+
+// Profile 是 Describe 的返回值；字段上的 jsonschema tag 会作为返回字段说明追加到工具描述。
+type Profile struct {
+	Name   string `json:"name" jsonschema:"来访者名字"`
+	Length int    `json:"length" jsonschema:"名字的字符数"`
+}
+
+// Describe 返回名字的基本信息（演示返回字段说明会追加到工具描述）。
+//
+// param: name — 来访者名字
+//
+// mcp:tool
+// mcp:labels=capability=read,risk=none
+func Describe(name string) Profile {
+	return Profile{Name: name, Length: utf8.RuneCountInString(name)}
 }
 
 // Shout 把一句话改成全大写（示例里的「高危写操作」）。
