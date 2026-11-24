@@ -197,6 +197,28 @@ Prefer returning a named struct with json tags, e.g. `SearchResult{Hits []Search
 
 > Compatibility: before v0.8.0 every single return value was wrapped as `{"result": ...}`. Tools returning a struct, `*struct`, or map lose that layer in structuredContent after upgrading; callers reading `structuredContent.result` must be adjusted.
 
+**Return-field descriptions.** `jsonschema:"..."` tags on the fields of the return type are rendered into a compact summary appended to the tool description — the same convention as `param:` docs for inputs, parsed by the same library (jsonschema-go):
+
+```go
+type Item struct {
+	ID string `json:"id" jsonschema:"item ID"`
+}
+type SearchResult struct {
+	Hits  []Item `json:"hits" jsonschema:"matching items"`
+	Last  Item   `json:"last" jsonschema:"most recent item"`
+	Total int    `json:"total" jsonschema:"total matches"`
+}
+```
+
+renders as `… | 返回: {hits: [Item] matching items; last: Item most recent item; total: integer total matches} | 其中 Item: {id: string item ID}`.
+
+* Nested types are expanded fully; there is no depth limit.
+* A named struct referenced two or more times is expanded once: references show the type name, and definitions follow in a trailing "其中" segment in order of first appearance. Types referenced once are inlined.
+* No length limit by default. Hosts may set `Config.OutputDescMaxRunes`; longer summaries are truncated with a Warn log.
+* Nothing is appended when no field has a description, or when schema inference fails (a Warn is logged).
+* A tag must not be empty or start with `WORD=` (an `=` before the first whitespace) — jsonschema-go reserves that form for future options. Descriptions without spaces (common in Chinese, e.g. `1=无丢包`) hit this. mcpgen reports it at generation time with the field's position; add a space before `=` or reword.
+* No outputSchema is declared; structuredContent is unaffected. `go run ./cmd/listtools` shows the final description and its length.
+
 A generated handler represents a business `error` as the error result of the MCP `CallToolResult`, rather than as a protocol-level error. Generated code also includes `Register_<Package>` for each source package and a global `all_gen.go`; registration filters tools through `RegisterOptions.Allow` and records tool labels in the runtime registry.
 
 ### Plain-text output

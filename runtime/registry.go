@@ -71,6 +71,8 @@ type Registry struct {
 func NewRegistry(cfg Config) *Registry {
 	// 最先设置：New 紧接着就会打工具注册摘要，插件 Install 期也会打日志。
 	SetLogger(cfg.Logger)
+	// 早于 New 里的工具注册：生成代码在注册时调用 OutputDesc。
+	SetOutputDescMaxRunes(cfg.OutputDescMaxRunes)
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		bi = nil

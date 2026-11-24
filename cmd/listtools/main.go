@@ -7,7 +7,7 @@
 // 用法：
 //
 //	go run ./cmd/listtools                             # 详细：name + desc + schema
-//	go run ./cmd/listtools -short                      # 紧凑：每行一个工具、不打 schema
+//	go run ./cmd/listtools -short                      # 紧凑：每行一个工具（名字、描述字数、描述开头），不打 schema
 //	go run ./cmd/listtools -grep greet                  # name 子串过滤
 //	go run ./cmd/listtools -enable greeter              # 包过滤
 //	go run ./cmd/listtools -match capability=write      # label selector 过滤
@@ -95,13 +95,16 @@ func main() {
 		must(enc.Encode(list))
 	case *short:
 		for _, t := range list {
-			fmt.Printf("%-48s %s\n", t.Name, oneLine(t.Description, 100))
+			fmt.Printf("%-48s %5d  %s\n", t.Name, descLen(t.Description), oneLine(t.Description, 100))
 		}
 	default:
 		printDetailed(list)
 	}
 	fmt.Fprintf(os.Stderr, "\ntotal: %d tools\n", len(list))
 }
+
+// descLen 是描述的字符数（rune），含追加的返回字段说明；用来判断描述是否过长。
+func descLen(s string) int { return utf8.RuneCountInString(s) }
 
 func printDetailed(list []*mcp.Tool) {
 	for i, t := range list {
@@ -110,7 +113,7 @@ func printDetailed(list []*mcp.Tool) {
 		}
 		fmt.Printf("● %s\n", t.Name)
 		if d := strings.TrimSpace(t.Description); d != "" {
-			fmt.Printf("  description:\n")
+			fmt.Printf("  description (%d 字):\n", descLen(t.Description))
 			for _, line := range strings.Split(d, "\n") {
 				fmt.Printf("    %s\n", line)
 			}

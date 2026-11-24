@@ -52,6 +52,10 @@ type Config struct {
 	// 没有 tag 时是带 commit id 的伪版本）；读不到时为 "(devel)" 并在启动时告警。
 	// 构建目录里没有 .git 时，可用 -ldflags -X 注入宿主自己的变量再传给这里。
 	Version string `toml:"-"`
+	// OutputDescMaxRunes 是追加到工具描述末尾的返回字段说明（runtime.OutputDesc）的长度上限，
+	// 按字符（rune）计。0（默认）表示不限制。超出时截断并打 Warn。
+	// 进程级生效：NewRegistry 时设置，须早于工具注册。
+	OutputDescMaxRunes int `toml:"-"`
 }
 
 // Registrar 是生成代码暴露的注册函数类型（通常是生成的 tools.RegisterAll）。

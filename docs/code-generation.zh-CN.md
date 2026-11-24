@@ -229,6 +229,29 @@ MCP 要求 structuredContent 必须是 JSON object，生成器按返回值的**�
 > 兼容性：v0.8.0 之前所有单个返回值都包成 `{"result": ...}`。返回 struct / `*struct` / map
 > 的工具升级后 structuredContent 少了这一层，按 `structuredContent.result` 取值的调用方需要调整。
 
+**返回字段说明。** 返回结构字段上的 `jsonschema:"..."` tag 会被渲染成一段紧凑说明，追加到工具
+description 末尾，写法和入参的 `param:` 说明一致，由同一个库（jsonschema-go）解析：
+
+```go
+type Item struct {
+	ID string `json:"id" jsonschema:"条目 ID"`
+}
+type SearchResult struct {
+	Hits  []Item `json:"hits" jsonschema:"命中条目"`
+	Last  Item   `json:"last" jsonschema:"最近一条"`
+	Total int    `json:"total" jsonschema:"命中总数"`
+}
+```
+
+渲染结果是 `… | 返回: {hits: [Item] 命中条目; last: Item 最近一条; total: integer 命中总数} | 其中 Item: {id: string 条目 ID}`。
+
+* 逐层展开到底，没有深度上限。
+* 在返回结构里被引用两次及以上的具名 struct 只展开一次。引用的地方只写类型名，定义按首次出现的顺序放在末尾的「其中」段；只被引用一次的照常内联。
+* 默认不限制长度。宿主可以设置 `Config.OutputDescMaxRunes` 作为上限，超出时会截断并打一条 Warn。
+* 整段没有任何字段说明时，不会追加；schema 推导失败时也不追加，同时打一条 Warn。
+* tag 不能为空，也不能以「WORD=」开头，即第一个空白字符之前不能出现 `=`。这条规则是 jsonschema-go 定的，库把这种写法保留给将来的选项语法。中文说明里常常没有空格，例如 `1=无丢包` 会让整句命中这条规则。生成器在生成期就会报错，并定位到出问题的字段。改法是在 `=` 前加一个空格，或者换一种写法。
+* 不声明 outputSchema，structuredContent 不受影响。用 `go run ./cmd/listtools` 可以查看最终的描述和字数。
+
 生成的 handler 将业务 `error` 作为 MCP `CallToolResult` 的错误结果，而不是返回
 协议级 error。生成代码还包括每个源包的 `Register_<Package>` 和总的
 `all_gen.go`；注册时按 `RegisterOptions.Allow` 过滤工具，并把工具 labels 登记
