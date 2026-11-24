@@ -272,8 +272,16 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 	}
 	// 解析期已保证 text 输出的工具必有非 error 返回值（ValueExpr 非空）。
 	td.TextOutput = c.Output == "text"
-	if td.TextOutput && len(c.Returns) > 0 && !isErrorType(c.Returns[0].Type) && len(c.Returns) <= 2 {
-		td.OutputShape = typeExpr(c.Returns[0].Type, srcPkgPath, imps)
+	// text 模式发送的是 ValueExpr 的 JSON，不包 {"result":...}：
+	//   - 单值返回 (T) / (T, error)：ValueExpr 是裸 out，实际形状即 T 本身，
+	//     需覆盖 setSingleOutput 为结构化模式设的包装形状；
+	//   - 多值返回 (T, U...)：ValueExpr 已是 map，buildMultiReturn 设的形状即实际形状，不覆盖。
+	if td.TextOutput && isSingleValueReturn(c.Returns) {
+		if hasUnexportedNamed(c.Returns[0].Type) {
+			td.OutputShape = "" // 未导出命名类型无法从生成包引用，跳过。
+		} else {
+			td.OutputShape = typeExpr(c.Returns[0].Type, srcPkgPath, imps)
+		}
 	}
 	return td, nil
 }
@@ -284,31 +292,43 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 //     直接下发；*struct / map 为 nil 时先归一为零值 / 空 map；
 //   - 其余（切片、数组、基本类型、interface、自定义编码的类型如 time.Time）包成 {"result": out}。
 func (td *toolData) setSingleOutput(t types.Type, srcPkgPath string, imps map[string]struct{}) {
+	te := typeExpr(t, srcPkgPath, imps)
 	td.ValueExpr = "out"
+	// 默认包成 {"result": out}；会编码成 JSON object 的类型（下方 direct 置 true）直出。
 	td.OutputExpr = `map[string]any{"result": out}`
-	defer func() {
-		te := typeExpr(t, srcPkgPath, imps)
-		if td.OutputExpr == "out" {
-			td.OutputShape = te
-		} else {
-			td.OutputShape = "struct{ R0 " + te + " `json:\"result\"` }"
+	direct := false
+	if !hasCustomJSON(t) {
+		switch u := t.Underlying().(type) {
+		case *types.Struct:
+			direct = true
+		case *types.Map:
+			direct = true
+			td.NilZero = te + "{}"
+		case *types.Pointer:
+			elem := u.Elem()
+			if _, ok := elem.Underlying().(*types.Struct); ok && !hasCustomJSON(elem) {
+				direct = true
+				td.NilZero = typeExpr(elem, srcPkgPath, imps) + "{}"
+			}
 		}
-	}()
-	if hasCustomJSON(t) {
-		return
 	}
-	switch u := t.Underlying().(type) {
-	case *types.Struct:
+	if direct {
 		td.OutputExpr = "out"
-	case *types.Map:
-		td.OutputExpr = "out"
-		td.NilZero = typeExpr(t, srcPkgPath, imps) + "{}"
-	case *types.Pointer:
-		elem := u.Elem()
-		if _, ok := elem.Underlying().(*types.Struct); ok && !hasCustomJSON(elem) {
-			td.OutputExpr = "out"
-			td.NilZero = typeExpr(elem, srcPkgPath, imps) + "{}"
-		}
+	}
+	// OutputShape 按静态类型决定（不再事后按 OutputExpr 字符串反推）：
+	//   - direct 直出：形状即返回类型本身；
+	//   - 标量包装（{"result": 基本类型}）：不可能带字段说明，OutputDesc 恒空，留空不生成；
+	//   - 其余包装（切片 / 数组 / interface / 自定义编码）：内部可能含 jsonschema 说明，记包装形状。
+	// 未导出命名类型无法从生成包引用，一律跳过（见 hasUnexportedNamed）。
+	switch {
+	case hasUnexportedNamed(t):
+		// 跳过：保持改动前的可编译性，只是不追加返回字段说明。
+	case direct:
+		td.OutputShape = te
+	case isScalarType(t):
+		// 跳过。
+	default:
+		td.OutputShape = "struct{ R0 " + te + " `json:\"result\"` }"
 	}
 }
 
@@ -352,6 +372,7 @@ func (td *toolData) buildMultiReturn(c Candidate, srcPkgPath string, imps map[st
 	var lhs []string
 	var entries []string
 	var shapeFields []string // 与 entries 同 key，供 OutputDesc 推导形状
+	unexported := false      // 任一返回类型未导出，整个形状都无法从生成包引用
 	for i := 0; i < valCount; i++ {
 		v := fmt.Sprintf("r%d", i)
 		lhs = append(lhs, v)
@@ -361,8 +382,14 @@ func (td *toolData) buildMultiReturn(c Candidate, srcPkgPath string, imps map[st
 		}
 		entries = append(entries, fmt.Sprintf("%q: %s", key, v))
 		shapeFields = append(shapeFields, fmt.Sprintf("R%d %s `json:%q`", i, typeExpr(c.Returns[i].Type, srcPkgPath, imps), key))
+		if hasUnexportedNamed(c.Returns[i].Type) {
+			unexported = true
+		}
 	}
-	td.OutputShape = "struct{ " + strings.Join(shapeFields, "; ") + " }"
+	// 未导出命名类型无法从生成包引用，跳过 OutputShape（见 hasUnexportedNamed）。
+	if !unexported {
+		td.OutputShape = "struct{ " + strings.Join(shapeFields, "; ") + " }"
+	}
 	if hasErr {
 		lhs = append(lhs, "callErr")
 		td.HasError = true
@@ -389,6 +416,46 @@ func callArgsOf(c Candidate) []string {
 		args = append(args, "in."+exportName(p.Name))
 	}
 	return args
+}
+
+// hasUnexportedNamed 报告 typeExpr(t) 是否会写出一个生成包无法引用的未导出命名类型。
+// OutputShape 把类型表达式原样嵌入 runtime.OutputDesc[...]()，其中任一未导出命名类型
+// （如同包的 src.thing）都会让生成代码编译失败。命中时调用方应跳过 OutputShape。
+//
+// 导出命名类型（如 time.Time、src.Thing）按名字引用即可，不再深入其底层字段；
+// 复合类型（切片 / 数组 / 指针 / map / 匿名 struct）会被 typeExpr 原样展开，需递归检查元素。
+func hasUnexportedNamed(t types.Type) bool {
+	switch x := t.(type) {
+	case *types.Named:
+		if obj := x.Obj(); obj != nil && obj.Pkg() != nil && !obj.Exported() {
+			return true
+		}
+		if ta := x.TypeArgs(); ta != nil {
+			for i := 0; i < ta.Len(); i++ {
+				if hasUnexportedNamed(ta.At(i)) {
+					return true
+				}
+			}
+		}
+		return false
+	case *types.Pointer:
+		return hasUnexportedNamed(x.Elem())
+	case *types.Slice:
+		return hasUnexportedNamed(x.Elem())
+	case *types.Array:
+		return hasUnexportedNamed(x.Elem())
+	case *types.Map:
+		return hasUnexportedNamed(x.Key()) || hasUnexportedNamed(x.Elem())
+	case *types.Struct:
+		for i := 0; i < x.NumFields(); i++ {
+			if hasUnexportedNamed(x.Field(i).Type()) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
 }
 
 // containsInterface 报告类型 t 中是否（递归）含有空 interface 字段。
@@ -432,6 +499,29 @@ func callExpr(c Candidate) string {
 }
 
 func isErrorType(t types.Type) bool { return t.String() == "error" }
+
+// isSingleValueReturn 报告返回列表是否只有一个可输出的非 error 值，即 (T) 或 (T, error)。
+func isSingleValueReturn(returns []Result) bool {
+	switch len(returns) {
+	case 1:
+		return !isErrorType(returns[0].Type)
+	case 2:
+		return !isErrorType(returns[0].Type) && isErrorType(returns[1].Type)
+	default:
+		return false
+	}
+}
+
+// isScalarType 报告包成 {"result": out} 后其值是基本标量（bool / 数值 / 字符串）。
+// 这类包装不可能带 jsonschema 字段说明，OutputDesc 恒为空，无需生成调用。
+// 切片 / 数组 / interface / 自定义编码类型虽也走包装，但内部可能含说明，不算标量。
+func isScalarType(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	if !ok {
+		return false
+	}
+	return b.Info()&(types.IsBoolean|types.IsNumeric|types.IsString) != 0
+}
 
 // normalizeDesc 把 godoc 的首句 + 余下正文整理成一行紧凑文本：
 //   - 去除每行前后空白

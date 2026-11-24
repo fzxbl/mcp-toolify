@@ -110,3 +110,12 @@ func TestOutputDesc_TruncateUTF8(t *testing.T) {
 		t.Fatalf("bad truncation: valid=%v runes=%d", utf8.ValidString(got), utf8.RuneCountInString(got))
 	}
 }
+
+// TestTruncateRunes_NonPositive max <= 0 时返回 ""，不得 panic（runes[:max-1] 越界）。
+func TestTruncateRunes_NonPositive(t *testing.T) {
+	for _, max := range []int{0, -1} {
+		if got := truncateRunes("长长长", max); got != "" {
+			t.Errorf("truncateRunes(_, %d) = %q, want empty", max, got)
+		}
+	}
+}

@@ -323,7 +323,7 @@ func TestParseCandidates_OutputText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"Status": "text", "Hello": "text", "Pair": "text", "Structured": ""}
+	want := map[string]string{"Status": "text", "Hello": "text", "Pair": "text", "Duo": "text", "Structured": ""}
 	for _, c := range cands {
 		if c.Output != want[c.Name] {
 			t.Errorf("%s: Output = %q, want %q", c.Name, c.Output, want[c.Name])

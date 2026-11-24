@@ -475,11 +475,10 @@ func TestRender_OutputDescShape(t *testing.T) {
 		t.Errorf("case_output_object 生成文件缺少 time import")
 	}
 
+	// 标量包装（{"result": string}）不可能带字段说明，OutputDesc 恒空，不应生成调用。
 	simple := descLine(t, renderGen(t, "case_simple"), "case_simple.get_thing")
-	for _, w := range []string{"runtime.OutputDesc[struct {", "string", "`json:\"result\"`"} {
-		if !strings.Contains(simple, w) {
-			t.Errorf("get_thing: Description 行缺少 %q\n%s", w, simple)
-		}
+	if strings.Contains(simple, "OutputDesc") {
+		t.Errorf("get_thing: 标量包装不应生成 OutputDesc\n%s", simple)
 	}
 
 	pair := descLine(t, renderGen(t, "case_ctx"), "case_ctx.pair")
@@ -491,5 +490,21 @@ func TestRender_OutputDescShape(t *testing.T) {
 
 	if ml := renderGen(t, "case_multiline"); strings.Contains(ml, "OutputDesc") {
 		t.Errorf("仅返回 error 的工具不应生成 OutputDesc:\n%s", ml)
+	}
+
+	// text + 恰好两个非 error 返回值：OutputDesc 形状必须是实际输出的 map
+	// （含两个 key），不能被覆盖成只有第一个返回值的类型。
+	duo := descLine(t, renderGen(t, "case_output_text"), "case_output_text.duo")
+	for _, w := range []string{"runtime.OutputDesc[struct {", "`json:\"p\"`", "`json:\"extra\"`"} {
+		if !strings.Contains(duo, w) {
+			t.Errorf("duo: Description 行缺少 %q\n%s", w, duo)
+		}
+	}
+
+	// 返回未导出类型的工具：OutputShape 无法从生成包引用该类型，一律跳过，
+	// 既不生成 OutputDesc，也不把 src.<未导出> 写进生成代码（否则无法编译）。
+	unexp := renderGen(t, "case_output_unexported")
+	if strings.Contains(unexp, "OutputDesc") {
+		t.Errorf("返回未导出类型的工具不应生成 OutputDesc:\n%s", unexp)
 	}
 }

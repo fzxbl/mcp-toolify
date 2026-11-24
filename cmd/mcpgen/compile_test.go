@@ -71,3 +71,13 @@ func TestCompile_Optional(t *testing.T) {
 func TestCompile_OutputText(t *testing.T) {
 	buildGenerated(t, "./testdata/case_output_text")
 }
+
+func TestCompile_OutputObject(t *testing.T) {
+	buildGenerated(t, "./testdata/case_output_object")
+}
+
+// TestCompile_OutputUnexported 返回未导出类型的工具：OutputDesc 若把 src.<未导出> 嵌进
+// 生成代码会导致 go build 失败，这里守护生成器跳过了这类类型的 OutputShape。
+func TestCompile_OutputUnexported(t *testing.T) {
+	buildGenerated(t, "./testdata/case_output_unexported")
+}

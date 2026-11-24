@@ -151,7 +151,11 @@ func isMapValue(ap *jsonschema.Schema) bool {
 }
 
 // truncateRunes 把 s 截到最多 max 个 rune；截断时末尾为「…」。
+// max <= 0 时返回 ""，避免 runes[:max-1] 越界 panic。
 func truncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
 	if utf8.RuneCountInString(s) <= max {
 		return s
 	}
