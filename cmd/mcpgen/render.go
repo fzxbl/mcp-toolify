@@ -249,6 +249,7 @@ func buildToolData(c Candidate, srcPkgPath string, imps map[string]struct{}) (to
 			// 一旦声明 outputSchema，严格客户端会要求每次结果都带合规 structuredContent，
 			// 在错误路径 / 空结果时直接校验报错。用 any 则不下发 outputSchema，
 			// 成功时仍照常填充 structuredContent，对空结果天然宽容。
+			// 返回字段的含义改由 runtime.OutputDesc 追加到 description（见 OutputShape）。
 			td.OutputType = "any"
 			td.OutputZero = "nil"
 			td.setSingleOutput(c.Returns[0].Type, srcPkgPath, imps)
