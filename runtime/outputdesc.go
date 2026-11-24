@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/BurntSushi/toml"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -27,6 +28,29 @@ const (
 	sharedMark = "\x00mcp-toolify-shared:"
 )
 
+// outputDescEnabled 控制 OutputDesc 是否产出内容，来自 mcp.toml 顶层的 output_desc（默认 false）。
+// 关闭时 OutputDesc 恒返回 ""：返回字段说明会显著增加 tools/list 的体积，由部署方按需打开。
+var outputDescEnabled atomic.Bool
+
+// SetOutputDescEnabled 打开或关闭返回字段说明。通常不必直接调用：New 会按 mcp.toml 的 output_desc 设置；
+// 不经 New 自行组装（如 cmd/listtools）时用它。须在工具注册之前调用。
+func SetOutputDescEnabled(on bool) { outputDescEnabled.Store(on) }
+
+// peekOutputDesc 只读配置文件里顶层的 output_desc；文件不存在、解析失败或类型不对都返回 false。
+// 完整校验（含报错）由 loadBase 负责。
+func peekOutputDesc(path string) bool {
+	if path == "" {
+		return false
+	}
+	var v struct {
+		OutputDesc bool `toml:"output_desc"`
+	}
+	if _, err := toml.DecodeFile(path, &v); err != nil {
+		return false
+	}
+	return v.OutputDesc
+}
+
 // outputDescMaxRunes 是整段返回说明的长度上限（按 rune 计，含前缀与省略号）；0 表示不限制（默认）。
 var outputDescMaxRunes atomic.Int64
 
@@ -41,7 +65,7 @@ func SetOutputDescMaxRunes(n int) {
 }
 
 // OutputDesc 把工具返回值 T 的结构渲染成一段紧凑说明，供生成代码追加到工具
-// description 末尾，例如：
+// description 末尾。默认关闭（返回 ""），在 mcp.toml 顶层写 output_desc = true 打开。例如：
 //
 //	" | 返回: {name: string 资源名; items?: [Item]; last: Item 最近一条} | 其中 Item: {id: string 条目ID}"
 //
@@ -56,6 +80,9 @@ func SetOutputDescMaxRunes(n int) {
 // 整段没有任何字段说明时返回 ""（只有字段名和类型时不追加）。类型无法推导时（如 tag 以
 // 「WORD=」开头、递归类型、chan/func）返回 "" 并打 Warn，不 panic。
 func OutputDesc[T any]() string {
+	if !outputDescEnabled.Load() {
+		return ""
+	}
 	t := reflect.TypeFor[T]()
 	shared := sharedStructs(t)
 	opts, err := sharedTypeSchemas(shared)

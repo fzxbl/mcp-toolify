@@ -12,6 +12,13 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
+// 渲染类用例都在开关打开时验证；开关本身见 outputdesc_switch_test.go。
+func enableOutputDesc(t *testing.T) {
+	t.Helper()
+	SetOutputDescEnabled(true)
+	t.Cleanup(func() { SetOutputDescEnabled(false) })
+}
+
 type odThing struct {
 	Name string `json:"name" jsonschema:"资源名"`
 	N    int    `json:"n"`
@@ -43,6 +50,7 @@ type odDeep struct {
 }
 
 func TestOutputDesc_Struct(t *testing.T) {
+	enableOutputDesc(t)
 	got := OutputDesc[odThing]()
 	want := " | 返回: {name: string 资源名; n: integer; opt?: string}"
 	if got != want {
@@ -51,6 +59,7 @@ func TestOutputDesc_Struct(t *testing.T) {
 }
 
 func TestOutputDesc_NoDescEmpty(t *testing.T) {
+	enableOutputDesc(t)
 	if got := OutputDesc[struct {
 		A int `json:"a"`
 	}](); got != "" {
@@ -59,6 +68,7 @@ func TestOutputDesc_NoDescEmpty(t *testing.T) {
 }
 
 func TestOutputDesc_EmbedAndTime(t *testing.T) {
+	enableOutputDesc(t)
 	want := " | 返回: {id: string 主键; at: string}"
 	if got := OutputDesc[odEmbed](); got != want {
 		t.Fatalf("got %q want %q", got, want)
@@ -66,6 +76,7 @@ func TestOutputDesc_EmbedAndTime(t *testing.T) {
 }
 
 func TestOutputDesc_WrapSliceAndMap(t *testing.T) {
+	enableOutputDesc(t)
 	got := OutputDesc[struct {
 		Result []odThing `json:"result"`
 	}]()
@@ -83,6 +94,7 @@ func TestOutputDesc_WrapSliceAndMap(t *testing.T) {
 }
 
 func TestOutputDesc_Any(t *testing.T) {
+	enableOutputDesc(t)
 	want := " | 返回: {v: any 任意}"
 	if got := OutputDesc[struct {
 		V any `json:"v" jsonschema:"任意"`
@@ -93,6 +105,7 @@ func TestOutputDesc_Any(t *testing.T) {
 
 // 不再按深度截断：正常类型逐层展开到底（递归类型由 jsonschema-go 报 cycle，走不到渲染）。
 func TestOutputDesc_Depth(t *testing.T) {
+	enableOutputDesc(t)
 	want := " | 返回: {l2: {l3: {l4: {x: integer}}} 二层}"
 	if got := OutputDesc[odDeep](); got != want {
 		t.Fatalf("got %q want %q", got, want)
@@ -100,6 +113,7 @@ func TestOutputDesc_Depth(t *testing.T) {
 }
 
 func TestOutputDesc_CycleEmpty(t *testing.T) {
+	enableOutputDesc(t)
 	if got := OutputDesc[odNode](); got != "" {
 		t.Fatalf("got %q, want empty", got)
 	}
@@ -118,6 +132,7 @@ func TestOutputDesc_NoTruncateByDefault(t *testing.T) {
 
 // 宿主设了上限时截断（按 rune、不切断 UTF-8），并打一条 Warn 说明被截断。
 func TestOutputDesc_MaxRunesConfigured(t *testing.T) {
+	enableOutputDesc(t)
 	logs := captureLogs(t)
 	SetOutputDescMaxRunes(100)
 	t.Cleanup(func() { SetOutputDescMaxRunes(0) })
@@ -134,6 +149,7 @@ func TestOutputDesc_MaxRunesConfigured(t *testing.T) {
 
 // 推导失败（tag 以 WORD= 开头）时返回 ""，并打 Warn——不再静默消失。
 func TestOutputDesc_InferFailWarns(t *testing.T) {
+	enableOutputDesc(t)
 	logs := captureLogs(t)
 	got := OutputDesc[struct {
 		A string `json:"a" jsonschema:"1=无丢包"`
@@ -166,6 +182,7 @@ type odShared struct {
 // 出现两次及以上的具名 struct 只展开一次：引用处写类型名，定义附在末尾「其中」段，按首次出现顺序。
 // 只出现一次的（odThing）照常内联。
 func TestOutputDesc_SharedTypesDefinedOnce(t *testing.T) {
+	enableOutputDesc(t)
 	want := " | 返回: {a: odPeriod 甲; b: [odPeriod]; at: odTP 时刻; z: {name: string 资源名; n: integer; opt?: string}}" +
 		" | 其中 odPeriod: {start: odTP; end: odTP}; odTP: {unix: integer 秒; time: string}"
 	if got := OutputDesc[odShared](); got != want {
@@ -182,6 +199,7 @@ type odSameB struct {
 
 // 结构相同的不同具名类型按 reflect.Type 区分：odSameA 引用两次成为共享类型，odSameB 只引用一次照常内联。
 func TestOutputDesc_SameShapeDifferentTypes(t *testing.T) {
+	enableOutputDesc(t)
 	got := OutputDesc[struct {
 		A odSameA `json:"a"`
 		B odSameB `json:"b"`
@@ -195,6 +213,7 @@ func TestOutputDesc_SameShapeDifferentTypes(t *testing.T) {
 
 // 指针字段（*T，schema 为 null|object 联合）同样识别为共享类型。
 func TestOutputDesc_SharedViaPointer(t *testing.T) {
+	enableOutputDesc(t)
 	got := OutputDesc[struct {
 		A *odTP `json:"a,omitempty"`
 		B odTP  `json:"b" jsonschema:"乙"`
@@ -259,6 +278,7 @@ func TestTruncateRunes_NonPositive(t *testing.T) {
 
 // Config.OutputDescMaxRunes 经 NewRegistry 生效；New 之后注册的工具都按它截断。
 func TestConfigOutputDescMaxRunes(t *testing.T) {
+	enableOutputDesc(t)
 	t.Cleanup(func() { SetOutputDescMaxRunes(0) })
 	NewRegistry(Config{OutputDescMaxRunes: 50})
 	got := OutputDesc[struct {
@@ -285,6 +305,7 @@ type odDir struct {
 // （jsonschema-go 对内嵌覆盖只接受 Type/Properties）。odStats 被内嵌两次、直接引用一次，
 // 只按直接引用计，不成为共享类型；推导不能失败。
 func TestOutputDesc_EmbeddedNotShared(t *testing.T) {
+	enableOutputDesc(t)
 	got := OutputDesc[struct {
 		In  odDir   `json:"in" jsonschema:"入"`
 		Out odDir   `json:"out"`

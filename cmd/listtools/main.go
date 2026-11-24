@@ -8,6 +8,7 @@
 //
 //	go run ./cmd/listtools                             # 详细：name + desc + schema
 //	go run ./cmd/listtools -short                      # 紧凑：每行一个工具（名字、描述字数、描述开头），不打 schema
+//	go run ./cmd/listtools -short -output-desc         # 同上，描述里带返回字段说明（默认关）
 //	go run ./cmd/listtools -grep greet                  # name 子串过滤
 //	go run ./cmd/listtools -enable greeter              # 包过滤
 //	go run ./cmd/listtools -match capability=write      # label selector 过滤
@@ -41,8 +42,10 @@ func main() {
 		grep    = flag.String("grep", "", "只显示 name 包含该子串的工具")
 		call    = flag.String("call", "", "调用工具：填写 tool name；与 -args 配合")
 		args    = flag.String("args", "{}", "调用工具时的 JSON 入参，配合 -call")
+		outDesc = flag.Bool("output-desc", false, "把返回字段说明追加到描述（等同 mcp.toml 的 output_desc = true）")
 	)
 	flag.Parse()
+	runtime.SetOutputDescEnabled(*outDesc)
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "listtools", Version: "0"}, nil)
 	// 必须先 Compile：-match 写错语法时要报错退出，而不是静默按「不过滤」跑出
