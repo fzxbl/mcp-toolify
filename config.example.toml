@@ -54,6 +54,16 @@ identity_headers = ["X-MCP-User"]
 #     忘装插件就是静默失效，因此由部署方在此声明。与 Config.RequiredPlugins 取并集。
 # required_plugins = ["spill"]
 
+# ── Return-field descriptions in tool descriptions (top-level key) ──────────
+# EN: When true, `jsonschema:"..."` tags on return types are rendered and appended
+#     to each tool's description (" | 返回: {...}"), so models know what result
+#     fields mean. Off by default: it can grow tools/list noticeably. Read once
+#     before tools are registered; changing it needs a restart.
+# 中: 为 true 时，把返回类型字段上的 jsonschema tag 渲染后追加到工具描述末尾
+#     （" | 返回: {...}"），让模型知道返回字段的含义。默认关闭：它会明显增大
+#     tools/list 的体积。在注册工具之前读取一次，修改后需要重启。
+# output_desc = true
+
 # ── Tracing: W3C trace context (no configuration) ──────────────────────────
 # EN: Log ids are W3C trace-ids. An upstream `traceparent` is continued, otherwise
 #     a new trace starts; the id is echoed in the `traceresponse` header and visible

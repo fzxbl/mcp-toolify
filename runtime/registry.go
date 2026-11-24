@@ -71,6 +71,8 @@ type Registry struct {
 func NewRegistry(cfg Config) *Registry {
 	// 最先设置：New 紧接着就会打工具注册摘要，插件 Install 期也会打日志。
 	SetLogger(cfg.Logger)
+	// 早于 New 里的工具注册：生成代码在注册时调用 OutputDesc。
+	SetOutputDescMaxRunes(cfg.OutputDescMaxRunes)
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		bi = nil
@@ -110,6 +112,10 @@ func New(cfg Config, registrar Registrar) *Registry {
 		return r
 	}
 	r.opts = opts
+	// output_desc 必须在注册之前定：生成代码在注册时调用 OutputDesc 拼描述。
+	// 这里只尽力读这一个键；文件读不到或写错时按默认（关）处理，错误由 Mount/Handlers 里的
+	// loadBase 统一报——New 不提前失败，与其它配置项的报错时机一致。
+	SetOutputDescEnabled(peekOutputDesc(cfg.ConfigPath))
 	if registrar != nil {
 		registrar(r.srv, opts)
 	}
@@ -464,6 +470,9 @@ type baseFileConfig struct {
 	IdentityHeaders     []string      `toml:"identity_headers"`
 	TrustIdentityHeader bool          `toml:"trust_identity_header"`
 	RequiredPlugins     []string      `toml:"required_plugins"`
+	// OutputDesc 控制是否把返回字段说明（runtime.OutputDesc）追加到工具描述，默认 false。
+	// 真正生效的值由 New 在注册前读取（见 peekOutputDesc）；这里声明是为了认领该键、并在类型写错时报错。
+	OutputDesc bool `toml:"output_desc"`
 }
 
 // loadBase 读基座配置并构造 TokenAuthz。

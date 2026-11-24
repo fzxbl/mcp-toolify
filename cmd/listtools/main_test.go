@@ -31,3 +31,10 @@ func TestOneLineLeavesShortTextAlone(t *testing.T) {
 		t.Errorf("got %q，want %q（去空白 + 只取第一行、不加省略号）", got, "hello")
 	}
 }
+
+// descLen 按字符计数，给开发者判断工具描述（含返回字段说明）是否过长。
+func TestDescLenCountsRunes(t *testing.T) {
+	if got := descLen("返回: {a: string}"); got != 15 {
+		t.Fatalf("descLen = %d, want 15", got)
+	}
+}

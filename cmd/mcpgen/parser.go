@@ -180,6 +180,9 @@ func buildCandidate(pkg *packages.Package, fn *ast.FuncDecl) (Candidate, error) 
 	}
 	for i := 0; i < sig.Results().Len(); i++ {
 		r := sig.Results().At(i)
+		if err := checkOutputTags(pkg.Fset, r.Type()); err != nil {
+			return cand, err
+		}
 		cand.Returns = append(cand.Returns, Result{Name: r.Name(), Type: r.Type()})
 	}
 	if v, ok := markers["output"]; ok {
