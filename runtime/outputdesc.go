@@ -91,7 +91,7 @@ func sharedStructs(root reflect.Type) []sharedType {
 	first := map[reflect.Type]int{}
 	var post []reflect.Type // 后序：子类型先于父类型
 	pos := 0
-	var walk func(t reflect.Type, stack map[reflect.Type]bool)
+	var walk, walkFields func(t reflect.Type, stack map[reflect.Type]bool)
 	walk = func(t reflect.Type, stack map[reflect.Type]bool) {
 		for t.Kind() == reflect.Pointer {
 			t = t.Elem()
@@ -118,13 +118,33 @@ func sharedStructs(root reflect.Type) []sharedType {
 		}
 		stack[t] = true
 		defer delete(stack, t)
+		walkFields(t, stack)
+	}
+	// walkFields 遍历 struct 的字段。没有 json 名的内嵌 struct 字段会提升到外层（encoding/json 规则），
+	// 它不是一处「引用」：不计数，直接走它的字段——jsonschema-go 也不接受用 TypeSchemas 覆盖内嵌类型。
+	walkFields = func(t reflect.Type, stack map[reflect.Type]bool) {
 		for i := 0; i < t.NumField(); i++ {
 			f := t.Field(i)
 			if !f.IsExported() && !f.Anonymous {
 				continue
 			}
-			if f.Tag.Get("json") == "-" {
+			tag := f.Tag.Get("json")
+			if tag == "-" {
 				continue
+			}
+			if f.Anonymous && strings.Split(tag, ",")[0] == "" {
+				ft := f.Type
+				for ft.Kind() == reflect.Pointer {
+					ft = ft.Elem()
+				}
+				if ft.Kind() == reflect.Struct {
+					if !stack[ft] {
+						stack[ft] = true
+						walkFields(ft, stack)
+						delete(stack, ft)
+					}
+					continue
+				}
 			}
 			walk(f.Type, stack)
 		}
@@ -168,16 +188,15 @@ func sharedName(s *jsonschema.Schema) (order int, name string, ok bool) {
 	if s == nil || !strings.HasPrefix(s.Title, sharedMark) {
 		return 0, "", false
 	}
-	rest := strings.TrimPrefix(s.Title, sharedMark)
-	i := strings.IndexByte(rest, ':')
-	if i < 0 {
+	num, name, ok := strings.Cut(strings.TrimPrefix(s.Title, sharedMark), ":")
+	if !ok {
 		return 0, "", false
 	}
-	order, err := strconv.Atoi(rest[:i])
+	order, err := strconv.Atoi(num)
 	if err != nil {
 		return 0, "", false
 	}
-	return order, rest[i+1:], true
+	return order, name, true
 }
 
 // renderOutputDesc 渲染 schema；没有任何 description 时返回 ""。

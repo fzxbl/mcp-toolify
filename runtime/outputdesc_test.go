@@ -272,3 +272,26 @@ func TestConfigOutputDescMaxRunes(t *testing.T) {
 		t.Fatalf("zero config should not truncate: %q", got)
 	}
 }
+
+type odStats struct {
+	Avg float64 `json:"avg" jsonschema:"均值"`
+}
+type odDir struct {
+	odStats
+	Points int `json:"points"`
+}
+
+// 内嵌（匿名）字段的字段会提升到外层，不是一处「引用」：既不计入共享次数，也不能经 TypeSchemas 覆盖
+// （jsonschema-go 对内嵌覆盖只接受 Type/Properties）。odStats 被内嵌两次、直接引用一次，
+// 只按直接引用计，不成为共享类型；推导不能失败。
+func TestOutputDesc_EmbeddedNotShared(t *testing.T) {
+	got := OutputDesc[struct {
+		In  odDir   `json:"in" jsonschema:"入"`
+		Out odDir   `json:"out"`
+		U   odStats `json:"u"`
+	}]()
+	want := " | 返回: {in: odDir 入; out: odDir; u: {avg: number 均值}} | 其中 odDir: {avg: number 均值; points: integer}"
+	if got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
