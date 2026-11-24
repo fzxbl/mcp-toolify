@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
+	"reflect"
 )
 
 // isContextType 判断 t 是否为 context.Context（含别名）。
@@ -160,4 +162,63 @@ func recvTypeName(fn *ast.FuncDecl, sig *types.Signature) string {
 		}
 	}
 	return fn.Name.Name
+}
+
+// checkOutputTags 校验返回类型（递归到字段、切片元素、map 值、指针目标）上的 `jsonschema:"..."` tag。
+//
+// 返回字段说明由运行期 runtime.OutputDesc 调 jsonschema-go 推导；jsonschema-go 会拒绝两类 tag：
+// 空 tag，以及以「WORD=」开头的说明（WORD 为一段非空白字符，即第一个空白之前出现 =），
+// 该写法被库保留给未来的选项语法。中文说明往往没有空格，`成功率0..1，1=无丢包` 就会整句命中。
+// 运行期推导失败只能让返回说明消失，因此在生成期就报错并定位到字段。
+// 与入参不同，出参 tag 写在开发者的源码里，生成器不能改写，只能报错。
+func checkOutputTags(fset *token.FileSet, t types.Type) error {
+	seen := map[types.Type]bool{}
+	var walk func(t types.Type) error
+	walk = func(t types.Type) error {
+		if seen[t] {
+			return nil // 递归类型：jsonschema-go 会另报 cycle，这里只防死循环
+		}
+		seen[t] = true
+		switch u := t.Underlying().(type) {
+		case *types.Pointer:
+			return walk(u.Elem())
+		case *types.Slice:
+			return walk(u.Elem())
+		case *types.Array:
+			return walk(u.Elem())
+		case *types.Map:
+			return walk(u.Elem())
+		case *types.Struct:
+			owner := typeName(t)
+			for i := 0; i < u.NumFields(); i++ {
+				f := u.Field(i)
+				if !f.Exported() && !f.Embedded() {
+					continue // jsonschema-go 跳过未导出字段
+				}
+				tag, ok := reflect.StructTag(u.Tag(i)).Lookup("jsonschema")
+				if ok {
+					where := fset.Position(f.Pos()).String()
+					switch {
+					case tag == "":
+						return fmt.Errorf("%s: empty jsonschema tag on %s.%s: 返回字段说明为空，jsonschema-go 会拒绝推导，请写上说明或去掉该 tag", where, owner, f.Name())
+					case jsonschemaDisallowedPrefix.MatchString(tag):
+						return fmt.Errorf("%s: jsonschema tag on %s.%s 以 WORD= 开头（第一个空白之前出现了 =）: %q；jsonschema-go 保留该写法、会拒绝推导，返回说明将不会出现在工具描述里。请在 = 之前加一个空格，或改写措辞（如把 1=无丢包 写成 1 表示无丢包）", where, owner, f.Name(), tag)
+					}
+				}
+				if err := walk(f.Type()); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return walk(t)
+}
+
+// typeName 给出报错里用的类型名：具名类型用其名字，匿名类型用类型字面量。
+func typeName(t types.Type) string {
+	if n, ok := t.(*types.Named); ok {
+		return n.Obj().Name()
+	}
+	return t.String()
 }

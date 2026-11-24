@@ -353,3 +353,30 @@ func TestParseCandidates_BadOutput(t *testing.T) {
 		}
 	}
 }
+
+// 出参 jsonschema tag 在生成期校验：jsonschema-go 拒绝「WORD=」开头的说明（第一个空白前出现 =），
+// 运行期 OutputDesc 会推导失败。生成器报错并定位到字段，而不是让返回说明静默消失。
+func TestParseCandidates_BadOutputTag(t *testing.T) {
+	cases := []struct {
+		dir      string
+		wantPart []string
+	}{
+		{"./testdata/case_bad_output_tag", []string{"jsonschema tag", "Result.Ratio", "foo.go:5", "1=无丢包", "空格"}},
+		{"./testdata/case_bad_output_tag_nested", []string{"jsonschema tag", "Row.Kind", "foo.go:5"}},
+	}
+	for _, c := range cases {
+		_, err := parseCandidates(c.dir)
+		if err == nil {
+			t.Errorf("%s: want error, got nil", c.dir)
+			continue
+		}
+		for _, w := range c.wantPart {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: err = %v, want contains %q", c.dir, err, w)
+			}
+		}
+	}
+	if _, err := parseCandidates("./testdata/case_output_tag_ok"); err != nil {
+		t.Errorf("case_output_tag_ok: unexpected error: %v", err)
+	}
+}
