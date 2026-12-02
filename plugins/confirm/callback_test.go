@@ -86,16 +86,17 @@ func TestCallback(t *testing.T) {
 		_, h, ch := setup("open_id")
 		rec := run(h, signedReq(cbBody("approve", "tok", "open_id", "ou_req"), testKey))
 		d, ok := recv(ch)
-		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != "{}" || !ok || !d.Approved || d.Kind != "approved" || d.Operator != "ou_req" || d.Token != "tok" || d.DecidedAt.IsZero() {
+		body := rec.Body.String()
+		if rec.Code != 200 || !strings.Contains(body, "已同意") || strings.Contains(body, `"tag":"action"`) || !ok || !d.Approved || d.Kind != "approved" || d.Operator != "ou_req" || d.Token != "tok" || d.DecidedAt.IsZero() {
 			t.Fatalf("%d %s %+v %v", rec.Code, rec.Body, d, ok)
 		}
 	})
 	t.Run("approve by other", func(t *testing.T) {
 		_, h, ch := setup("open_id")
-		run(h, signedReq(cbBody("approve", "tok", "open_id", "ou_other"), testKey))
+		rec := run(h, signedReq(cbBody("approve", "tok", "open_id", "ou_other"), testKey))
 		d, ok := recv(ch)
-		if !ok || d.Approved || d.Kind != "rejected" {
-			t.Fatalf("%+v %v", d, ok)
+		if !ok || d.Approved || d.Kind != "rejected" || !strings.Contains(rec.Body.String(), "已拒绝") {
+			t.Fatalf("%s %+v %v", rec.Body, d, ok)
 		}
 	})
 	t.Run("empty operator", func(t *testing.T) {
@@ -119,16 +120,16 @@ func TestCallback(t *testing.T) {
 	})
 	t.Run("reject", func(t *testing.T) {
 		_, h, ch := setup("open_id")
-		run(h, signedReq(cbBody("reject", "tok", "open_id", "ou_req"), testKey))
+		rec := run(h, signedReq(cbBody("reject", "tok", "open_id", "ou_req"), testKey))
 		d, ok := recv(ch)
-		if !ok || d.Approved || d.Kind != "rejected" {
-			t.Fatalf("%+v %v", d, ok)
+		if !ok || d.Approved || d.Kind != "rejected" || !strings.Contains(rec.Body.String(), "已拒绝") {
+			t.Fatalf("%s %+v %v", rec.Body, d, ok)
 		}
 	})
 	t.Run("unknown token", func(t *testing.T) {
 		_, h, _ := setup("open_id")
 		rec := run(h, signedReq(cbBody("approve", "nope", "open_id", "ou_req"), testKey))
-		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != "{}" {
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "已超时") {
 			t.Fatalf("%d %s", rec.Code, rec.Body)
 		}
 	})

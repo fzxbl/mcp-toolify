@@ -146,6 +146,9 @@ func newCallbackHandler(w *waiters, encryptKey, identityType string) http.Handle
 		}
 		operator := p.operator(identityType)
 		requester, ok := w.resolve(val.Token)
+		rw.Header().Set("Content-Type", "application/json")
+		// 回传新卡片，飞书据此把被点击的卡片原地替换为无按钮的状态卡。
+		var card map[string]interface{}
 		if ok {
 			approved := val.Action == actionApprove && operator != "" && operator == requester
 			kind := "rejected"
@@ -153,8 +156,17 @@ func newCallbackHandler(w *waiters, encryptKey, identityType string) http.Handle
 				kind = "approved"
 			}
 			w.deliver(val.Token, Decision{Approved: approved, Operator: operator, Kind: kind, Token: val.Token, DecidedAt: time.Now()})
+			card = buildResultCard(kind, operator)
+		} else {
+			// token 已不在等待表：超时后再点（或重复点），一律「已超时，不执行」。
+			card = buildResultCard("expired", operator)
 		}
-		rw.Header().Set("Content-Type", "application/json")
-		_, _ = rw.Write([]byte("{}"))
+		body, err := cardCallbackResponse(card)
+		if err != nil {
+			// 回执卡片序列化失败不该发生；决策已投递、不影响放行，退回空响应即可。
+			_, _ = rw.Write([]byte("{}"))
+			return
+		}
+		_, _ = rw.Write(body)
 	})
 }
