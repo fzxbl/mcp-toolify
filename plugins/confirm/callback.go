@@ -146,22 +146,20 @@ func newCallbackHandler(w *waiters, encryptKey, identityType string) http.Handle
 		}
 		operator := p.operator(identityType)
 		requester, ok := w.resolve(val.Token)
+		approved := ok && val.Action == actionApprove && operator != "" && operator == requester
+		kind := "rejected"
+		if approved {
+			kind = "approved"
+		}
+		// 以 deliver 的实际结果为准：resolve 命中后、deliver 执行前若发生超时 cancel，
+		// deliver 返回 false（决策未落），此时卡片必须显示「已超时」，不能谎报已同意/已拒绝。
+		landed := ok && w.deliver(val.Token, Decision{Approved: approved, Operator: operator, Kind: kind, Token: val.Token, DecidedAt: time.Now()})
+		if !landed {
+			kind = "expired"
+		}
 		rw.Header().Set("Content-Type", "application/json")
 		// 回传新卡片，飞书据此把被点击的卡片原地替换为无按钮的状态卡。
-		var card map[string]interface{}
-		if ok {
-			approved := val.Action == actionApprove && operator != "" && operator == requester
-			kind := "rejected"
-			if approved {
-				kind = "approved"
-			}
-			w.deliver(val.Token, Decision{Approved: approved, Operator: operator, Kind: kind, Token: val.Token, DecidedAt: time.Now()})
-			card = buildResultCard(kind, operator)
-		} else {
-			// token 已不在等待表：超时后再点（或重复点），一律「已超时，不执行」。
-			card = buildResultCard("expired", operator)
-		}
-		body, err := cardCallbackResponse(card)
+		body, err := cardCallbackResponse(kind, buildResultCard(kind, operator))
 		if err != nil {
 			// 回执卡片序列化失败不该发生；决策已投递、不影响放行，退回空响应即可。
 			_, _ = rw.Write([]byte("{}"))

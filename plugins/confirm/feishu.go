@@ -233,11 +233,11 @@ func verifyCardSignature(timestamp, nonce, encryptKey, rawBody, signature string
 	return subtle.ConstantTimeCompare([]byte(expected), []byte(signature)) == 1
 }
 
-// resultMeta 把结果 kind 映射到状态卡的标题配色与状态文案。
-var resultMeta = map[string]struct{ template, label string }{
-	"approved": {"green", "✅ 已同意"},
-	"rejected": {"red", "❌ 已拒绝"},
-	"expired":  {"grey", "⏱ 已超时，操作未执行"},
+// resultMeta 把结果 kind 映射到状态卡标题配色、状态文案与 toast 文案。
+var resultMeta = map[string]struct{ template, label, toast string }{
+	"approved": {"green", "✅ 已同意", "已同意"},
+	"rejected": {"red", "❌ 已拒绝", "已拒绝"},
+	"expired":  {"grey", "⏱ 已超时，操作未执行", "已超时，未执行"},
 }
 
 // buildResultCard 构造审批后原地替换用的状态卡：无按钮，显示状态文案 + 处理人 + 时间。
@@ -267,10 +267,15 @@ func buildResultCard(kind, operator string) map[string]interface{} {
 
 // cardCallbackResponse 把结果卡包成飞书「卡片回传交互」的响应体
 // {"toast":{...},"card":{"type":"raw","data":<卡片>}}，飞书据此把被点击的卡片原地替换。
+// toast 文案随 kind 变化（超时弹「已超时，未执行」而非「已处理」，避免误导点击人）。
 // 响应结构按飞书卡片回传交互规范；若后续飞书规范有出入，以官方文档为准。
-func cardCallbackResponse(card map[string]interface{}) ([]byte, error) {
+func cardCallbackResponse(kind string, card map[string]interface{}) ([]byte, error) {
+	m, ok := resultMeta[kind]
+	if !ok {
+		m = resultMeta["expired"]
+	}
 	return json.Marshal(map[string]interface{}{
-		"toast": map[string]interface{}{"type": "info", "content": "已处理"},
+		"toast": map[string]interface{}{"type": "info", "content": m.toast},
 		"card":  map[string]interface{}{"type": "raw", "data": card},
 	})
 }

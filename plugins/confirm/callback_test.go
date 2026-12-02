@@ -68,6 +68,9 @@ func TestCallback(t *testing.T) {
 		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"challenge":"abc"`) {
 			t.Fatalf("%d %s", rec.Code, rec.Body)
 		}
+		if strings.Contains(rec.Body.String(), `"card"`) {
+			t.Fatalf("challenge 不应回卡片: %s", rec.Body)
+		}
 		if _, ok := recv(ch); ok {
 			t.Fatal("delivered")
 		}
@@ -77,6 +80,9 @@ func TestCallback(t *testing.T) {
 		rec := run(h, signedReq(cbBody("approve", "tok", "open_id", "ou_req"), "wrong"))
 		if rec.Code != 401 {
 			t.Fatalf("code %d", rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), "card") {
+			t.Fatalf("验签失败不应回卡片: %s", rec.Body)
 		}
 		if _, ok := recv(ch); ok {
 			t.Fatal("delivered")
@@ -129,7 +135,8 @@ func TestCallback(t *testing.T) {
 	t.Run("unknown token", func(t *testing.T) {
 		_, h, _ := setup("open_id")
 		rec := run(h, signedReq(cbBody("approve", "nope", "open_id", "ou_req"), testKey))
-		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "已超时") {
+		b := rec.Body.String()
+		if rec.Code != 200 || !strings.Contains(b, "已超时") || strings.Contains(b, "已处理") {
 			t.Fatalf("%d %s", rec.Code, rec.Body)
 		}
 	})
