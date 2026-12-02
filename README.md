@@ -163,7 +163,7 @@ Installation order is middleware onion order: the first installed plugin is oute
 audit ▸ policy plugins ▸ spill
 ```
 
-`audit` is normally outermost and delivers call context asynchronously to a host-registered sink. `spill` is normally innermost and writes oversized results to local storage before returning a summary and access URL. The bundled plugin documentation is available at [audit plugin](plugins/audit/README.md) and [spill plugin](plugins/spill/README.md).
+`audit` is normally outermost and delivers call context asynchronously to a host-registered sink. `spill` is normally innermost and writes oversized results to local storage before returning a summary and access URL. The bundled plugin documentation is available at [audit plugin](plugins/audit/README.md), [confirm plugin](plugins/confirm/README.md), and [spill plugin](plugins/spill/README.md).
 Deployment-required plugins should be listed in `required_plugins`; startup fails if any is missing. Plugins run inside the process trust boundary and are not sandboxes: a plugin can rewrite `Call.Tool` and `Call.Args`, and those changes affect execution. Install only reviewed plugins. See the [plugin development documentation](docs/plugin-development.md).
 
 ## Running and embedding
@@ -200,6 +200,7 @@ All replicas must use the same route prefix and configure `SelfAddr` (this repli
 - [Plugin development](docs/plugin-development.md)
 - [Owner routing](docs/owner-routing.md)
 - [Audit plugin](plugins/audit/README.md)
+- [Confirm plugin](plugins/confirm/README.md)
 - [Spill plugin](plugins/spill/README.md)
 
 ## License
