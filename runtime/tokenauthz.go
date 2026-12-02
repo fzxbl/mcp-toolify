@@ -29,6 +29,9 @@ type TokenConfig struct {
 	// 配了它就不看任何请求头（也不受 trust_identity_header 影响）：
 	// 服务账号类 token 的身份本来就是确定的，让请求头能改它等于白送一个冒充入口。
 	Identity string `toml:"identity"`
+	// TrustMetaIdentity 为 true 时，该 token 的调用人身份允许取自 tools/call 请求
+	// _meta 中 meta_identity_key 指定的键。默认 false；开启时必须配置 meta_identity_key。
+	TrustMetaIdentity bool `toml:"trust_meta_identity"`
 }
 
 // TokenAuthzConfig 是 token 准入与身份解析的配置（对应 TOML 里的 [[tokens]]、
@@ -46,6 +49,9 @@ type TokenAuthzConfig struct {
 	// 可信网关」不会有任何报错，只会静默变成人人可冒充——静默失效比启动失败危险。
 	// 只有把这个开关显式打开（声明「我前面确实有可信网关」）才启用 IdentityHeaders。
 	TrustIdentityHeader bool `toml:"trust_identity_header"`
+	// MetaIdentityKey 是请求 _meta 里承载调用人身份的键名。仅对
+	// trust_meta_identity=true 的 token 生效；有 token 开启而此项为空则启动失败。
+	MetaIdentityKey string `toml:"meta_identity_key"`
 }
 
 // fixedIdentityPrefix 是 [[tokens]].identity 唯一支持的写法前缀。
@@ -58,6 +64,8 @@ type tokenRule struct {
 	identity string
 	allow    []selector.Selector
 	deny     []selector.Selector
+	// trustMetaIdentity 表示该 token 允许从请求 _meta 取调用人身份。
+	trustMetaIdentity bool
 }
 
 // allows 判定该规则是否允许带此 labels 的工具：
@@ -84,6 +92,8 @@ type TokenAuthz struct {
 	identityHeaders []string
 	// trustIdentityHeader 为 false（默认）时完全不读身份头，见 TokenAuthzConfig。
 	trustIdentityHeader bool
+	// metaIdentityKey 是 _meta 里承载调用人身份的键名（已 TrimSpace），见 TokenAuthzConfig。
+	metaIdentityKey string
 }
 
 // defaultIdentityHeader 是调用人身份的默认来源 HTTP 头名。
@@ -99,6 +109,7 @@ func NewTokenAuthz(cfg TokenAuthzConfig) (*TokenAuthz, error) {
 		byName:              map[string]*tokenRule{},
 		identityHeaders:     normalizeIdentityHeaders(cfg.IdentityHeaders),
 		trustIdentityHeader: cfg.TrustIdentityHeader,
+		metaIdentityKey:     strings.TrimSpace(cfg.MetaIdentityKey),
 	}
 	seen := map[string]int{} // token 值 -> 首次出现的序号
 	for i, c := range cfg.Tokens {
@@ -119,7 +130,10 @@ func NewTokenAuthz(cfg TokenAuthzConfig) (*TokenAuthz, error) {
 		if _, dup := az.byName[c.Name]; dup {
 			return nil, fmt.Errorf("tokens[%d] 的 name=%s 与前面的条目重复", i, c.Name)
 		}
-		r := &tokenRule{name: c.Name}
+		if c.TrustMetaIdentity && az.metaIdentityKey == "" {
+			return nil, fmt.Errorf("tokens[%d] (name=%s) trust_meta_identity=true 但未配置 meta_identity_key", i, c.Name)
+		}
+		r := &tokenRule{name: c.Name, trustMetaIdentity: c.TrustMetaIdentity}
 		if r.identity, err = parseFixedIdentity(c.Identity); err != nil {
 			return nil, fmt.Errorf("tokens[%d] (name=%s) identity: %w", i, c.Name, err)
 		}
@@ -198,6 +212,11 @@ func describeIdentitySource(r *tokenRule, trustHeader bool) string {
 // logIdentityMode 打印当前进程的身份来源模式：这是「我以为按人授权在生效」这类
 // 误解的唯一运行期信号。
 func (a *TokenAuthz) logIdentityMode() {
+	if n := a.metaTrustCount(); n > 0 {
+		logf(context.Background(), slog.LevelWarn, "[mcp] identity mode: %d/%d 个 token 开启 trust_meta_identity，"+
+			"调用人身份取自请求 _meta[%q]——务必确保该字段由可信上游写入、不能透传客户端原值",
+			n, len(a.byName), a.metaIdentityKey)
+	}
 	if a.trustIdentityHeader {
 		logf(context.Background(), slog.LevelWarn, "[mcp] identity mode: 信任请求头 %v（trust_identity_header=true）——"+
 			"务必确保这些头由可信网关重写，不能透传客户端原值", a.IdentityHeaders())
@@ -212,6 +231,17 @@ func (a *TokenAuthz) logIdentityMode() {
 	logf(context.Background(), slog.LevelInfo, "[mcp] identity mode: 不信任请求头（trust_identity_header 未开启），"+
 		"%d/%d 个 token 绑定了固定身份；其余 token 的 Subject.ID 恒为空，"+
 		"依赖按人判定的插件需自行处理空身份", fixed, len(a.byName))
+}
+
+// metaTrustCount 返回开启 trust_meta_identity 的 token 数。
+func (a *TokenAuthz) metaTrustCount() int {
+	n := 0
+	for _, r := range a.byName {
+		if r.trustMetaIdentity {
+			n++
+		}
+	}
+	return n
 }
 
 // parseSelectors 解析一组 selector 表达式，任一语法错误即返回 error。
