@@ -462,13 +462,14 @@ func (r *Registry) validate() error {
 	return nil
 }
 
-// baseFileConfig 是基座自己那部分配置：[[tokens]]、identity_headers、
-// trust_identity_header 与 required_plugins。
+// baseFileConfig 是基座自己那部分配置：[[tokens]]（含按 token 的 trust_meta_identity）、
+// identity_headers、trust_identity_header、meta_identity_key 与 required_plugins。
 // 插件段落由各插件用 Registry.Config 自行解码并认领。
 type baseFileConfig struct {
 	Tokens              []TokenConfig `toml:"tokens"`
 	IdentityHeaders     []string      `toml:"identity_headers"`
 	TrustIdentityHeader bool          `toml:"trust_identity_header"`
+	MetaIdentityKey     string        `toml:"meta_identity_key"`
 	RequiredPlugins     []string      `toml:"required_plugins"`
 	// OutputDesc 控制是否把返回字段说明（runtime.OutputDesc）追加到工具描述，默认 false。
 	// 真正生效的值由 New 在注册前读取（见 peekOutputDesc）；这里声明是为了认领该键、并在类型写错时报错。
@@ -499,6 +500,7 @@ func (r *Registry) loadBase() error {
 		Tokens:              fc.Tokens,
 		IdentityHeaders:     fc.IdentityHeaders,
 		TrustIdentityHeader: fc.TrustIdentityHeader,
+		MetaIdentityKey:     fc.MetaIdentityKey,
 	})
 	if err != nil {
 		return fmt.Errorf("token authz %s: %w", r.cfg.ConfigPath, err)

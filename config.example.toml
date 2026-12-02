@@ -44,6 +44,15 @@ identity_headers = ["X-MCP-User"]
 #     绑定固定身份。
 # trust_identity_header = true
 
+# ── Identity from request _meta (top-level key) ────────────────────────────
+# EN: Name of the key in the tools/call request `_meta` that carries the caller
+#     identity. Only tokens with trust_meta_identity = true (see [[tokens]]) read
+#     it; if any token opts in while this is empty, startup fails. Only enable
+#     it when the upstream writes this field and clients cannot forge it.
+# 中: tools/call 请求 `_meta` 里承载调用人身份的键名。仅 trust_meta_identity = true
+#     的 token 会读取；有 token 开启而此项为空则启动失败。仅当上游可信地写入该字段、
+#     客户端无法伪造时才开启。
+# meta_identity_key = "mcp.user"
 
 # ── Required plugins (top-level key) ───────────────────────────────────────
 # EN: Plugins that MUST be installed; a missing one fails startup. After full
@@ -111,6 +120,10 @@ identity_headers = ["X-MCP-User"]
 #     - identity：可选，写成 "fixed:<id>" 即把该 token 的 Subject.ID 固定为该值，
 #       优先级高于任何请求头（即使开了 trust_identity_header）。适合服务号/机器人。
 #       写成其他形式一律启动失败。
+#     - trust_meta_identity: optional, true lets this token take Subject.ID from the
+#       request _meta[meta_identity_key]; requires meta_identity_key above.
+#     - trust_meta_identity：可选，true 表示该 token 的 Subject.ID 可取自请求
+#       _meta[meta_identity_key]；必须同时配置上面的 meta_identity_key。
 #     缺 token/name/applicant、token 或 name 重复、selector 语法错误都会导致启动失败。
 # EN: token is sent as `Authorization: Bearer <token>`.
 # 中: token 以 `Authorization: Bearer <token>` 传入。
@@ -136,6 +149,7 @@ token = "replace-with-another-random-secret"
 name = "ops-agent"
 applicant = "your-id"
 identity = "fixed:ops-robot"
+# trust_meta_identity = true   # needs top-level meta_identity_key / 需先配置顶层 meta_identity_key
 allow = [
   "capability=read",
   "capability=write,risk in (low,medium),pkg in (orders,users)",

@@ -191,3 +191,89 @@ func TestPluginClaimedConfigKeysAccepted(t *testing.T) {
 		t.Error("插件段落内字段拼错应启动失败")
 	}
 }
+
+// metaIdentityRun 构造 trusted/plain 两个 token 的 TokenAuthz，驱动一次 tools/call，
+// 返回内层 handler 看到的 Subject.ID 以及调用结束后的 Call。
+func metaIdentityRun(t *testing.T, token, subjectID string, reqMeta mcp.Meta) (string, *Call) {
+	t.Helper()
+	ResetToolsForTest()
+	setToolLabels(ToolInfo{Name: "a.read", Pkg: "a", Labels: map[string]string{"capability": "read"}})
+	az, err := NewTokenAuthz(TokenAuthzConfig{
+		MetaIdentityKey: "mcp.user",
+		Tokens: []TokenConfig{
+			{Token: "t-trusted", Name: "trusted", Applicant: "a1", Allow: []string{"capability=read"}, TrustMetaIdentity: true},
+			{Token: "t-plain", Name: "plain", Applicant: "a2", Allow: []string{"capability=read"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen string
+	reached := false
+	final := func(ctx context.Context, c *Call) (*Result, error) {
+		reached = true
+		seen = c.Subject.ID
+		return TextResult("ok"), nil
+	}
+	c := &Call{Method: "tools/call", Tool: "a.read",
+		Labels:      map[string]string{"capability": "read"},
+		Subject:     &Subject{Token: token, ID: subjectID},
+		RequestMeta: reqMeta}
+	if _, err := az.Middleware()(final)(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	if !reached {
+		t.Fatal("调用应通过准入并到达内层 handler")
+	}
+	return seen, c
+}
+
+func TestMetaIdentityFillsWhenEmpty(t *testing.T) {
+	got, _ := metaIdentityRun(t, "trusted", "", mcp.Meta{"mcp.user": "alice"})
+	if got != "alice" {
+		t.Errorf("Subject.ID = %q, want alice", got)
+	}
+}
+
+func TestMetaIdentityHeaderWins(t *testing.T) {
+	got, _ := metaIdentityRun(t, "trusted", "bob", mcp.Meta{"mcp.user": "alice"})
+	if got != "bob" {
+		t.Errorf("Subject.ID = %q, want bob", got)
+	}
+}
+
+func TestMetaIdentityIgnoredWhenTokenNotTrusted(t *testing.T) {
+	got, _ := metaIdentityRun(t, "plain", "", mcp.Meta{"mcp.user": "alice"})
+	if got != "" {
+		t.Errorf("Subject.ID = %q, want empty", got)
+	}
+}
+
+func TestMetaIdentityIgnoresNonStringAndEmpty(t *testing.T) {
+	tests := []struct {
+		name string
+		meta mcp.Meta
+	}{
+		{"non-string", mcp.Meta{"mcp.user": 123}},
+		{"whitespace", mcp.Meta{"mcp.user": "  "}},
+		{"missing", mcp.Meta{"other": "alice"}},
+		{"nil", nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, _ := metaIdentityRun(t, "trusted", "", tc.meta); got != "" {
+				t.Errorf("Subject.ID = %q, want empty", got)
+			}
+		})
+	}
+}
+
+func TestMetaIdentityDoesNotTouchCallMeta(t *testing.T) {
+	got, c := metaIdentityRun(t, "trusted", "", mcp.Meta{"mcp.user": "alice"})
+	if got != "alice" {
+		t.Fatalf("Subject.ID = %q, want alice", got)
+	}
+	if c.Meta != nil {
+		t.Errorf("c.Meta = %v, want nil", c.Meta)
+	}
+}

@@ -566,3 +566,41 @@ func TestNewTokenAuthzTokenEnv(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestMetaIdentityStartupValidation(t *testing.T) {
+	tokens := []TokenConfig{{Token: "tk-meta", Name: "meta", Applicant: "zhangsan",
+		Allow: []string{"capability=read"}, TrustMetaIdentity: true}}
+
+	t.Run("开了 trust_meta_identity 但未配置 meta_identity_key 启动失败", func(t *testing.T) {
+		_, err := NewTokenAuthz(TokenAuthzConfig{Tokens: tokens})
+		if err == nil {
+			t.Fatal("期望返回 error，实际为 nil")
+		}
+		if !strings.Contains(err.Error(), "meta_identity_key") || !strings.Contains(err.Error(), "name=meta") {
+			t.Fatalf("错误信息应指明 meta_identity_key 与 token name：%v", err)
+		}
+		if strings.Contains(err.Error(), "tk-meta") {
+			t.Fatalf("错误信息不应回显 token 值：%v", err)
+		}
+	})
+
+	t.Run("meta_identity_key 仅含空白视为未配置，启动失败", func(t *testing.T) {
+		_, err := NewTokenAuthz(TokenAuthzConfig{Tokens: tokens, MetaIdentityKey: "   "})
+		if err == nil || !strings.Contains(err.Error(), "meta_identity_key") {
+			t.Fatalf("期望 meta_identity_key 相关错误，实际：%v", err)
+		}
+	})
+
+	t.Run("配置了 meta_identity_key 则通过且规则标记为信任", func(t *testing.T) {
+		az, err := NewTokenAuthz(TokenAuthzConfig{Tokens: tokens, MetaIdentityKey: " mcp.user "})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !az.byName["meta"].trustMetaIdentity {
+			t.Fatal("trustMetaIdentity 应为 true")
+		}
+		if az.metaIdentityKey != "mcp.user" {
+			t.Fatalf("metaIdentityKey = %q，应已 TrimSpace", az.metaIdentityKey)
+		}
+	})
+}
