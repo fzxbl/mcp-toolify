@@ -3,6 +3,7 @@ package confirm
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/fzxbl/mcp-toolify/selector"
@@ -51,6 +52,9 @@ func (s Section) normalize() (Section, error) {
 	s.selectors = make([]selector.Selector, 0, len(s.Confirm))
 	s.selectorExprs = make([]string, 0, len(s.Confirm))
 	for _, expr := range s.Confirm {
+		if strings.TrimSpace(expr) == "" {
+			return s, fmt.Errorf("confirm: confirm 选择器含空白条目，会匹配所有工具")
+		}
 		sel, err := selector.Parse(expr)
 		if err != nil {
 			return s, fmt.Errorf("confirm: selector %q 语法错误: %w", expr, err)

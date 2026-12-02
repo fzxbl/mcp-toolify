@@ -40,7 +40,9 @@ func TestConfigNormalizeErrors(t *testing.T) {
 		mutate func(*Section)
 		want   string
 	}{
-		{"empty confirm", func(s *Section) { s.Confirm = nil }, "confirm"},
+		{"empty confirm", func(s *Section) { s.Confirm = nil }, "为空"},
+		{"blank selector", func(s *Section) { s.Confirm = []string{""} }, "空白"},
+		{"whitespace selector", func(s *Section) { s.Confirm = []string{"risk=high", "  "} }, "空白"},
 		{"bad selector", func(s *Section) { s.Confirm = []string{"risk=="} }, "selector"},
 		{"bad identity", func(s *Section) { s.IdentityType = "email" }, "identity_type"},
 		{"timeout zero", func(s *Section) { s.Timeout = "0" }, "timeout"},
