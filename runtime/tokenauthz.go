@@ -320,6 +320,16 @@ func (a *TokenAuthz) Middleware() Middleware {
 			// 本中间件是整条链的最外层，此刻还没有任何插件跑过，Subject.Token 仍是
 			// 认证阶段填的那个值。取到本地变量之后，链内怎么改 Call 都换不掉判据。
 			rule := a.ruleOf(subjectToken(c))
+			// header 身份为空时，仅对开启 trust_meta_identity 的 token，从请求 _meta 补全
+			// Subject.ID。放在最外层、switch 之前，保证任何插件（含 audit）看到的已是补全后的值。
+			// 只读 c.RequestMeta，绝不写 c.Meta（后者是受信的插件通道）。
+			if c.Subject != nil && c.Subject.ID == "" && rule != nil && rule.trustMetaIdentity && a.metaIdentityKey != "" {
+				if v, ok := c.RequestMeta[a.metaIdentityKey].(string); ok {
+					if v = strings.TrimSpace(v); v != "" {
+						c.Subject.ID = v
+					}
+				}
+			}
 			switch c.Method {
 			case "tools/call":
 				if ok, reason := checkCall(ctx, rule, c); !ok {
