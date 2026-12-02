@@ -30,7 +30,7 @@ type Call struct {
 	Subject *Subject    // 调用主体
 	LogID   string
 	Meta    map[string]any // 插件间通信通道，基座不认识任何 key
-	// RequestMeta 承载客户端 MCP 请求的 _meta：不可信、只读（插件不得修改），
+	// RequestMeta 承载客户端 MCP 请求的 _meta（每请求浅拷贝，非 live map）：不可信、只读（插件不得修改），
 	// 与上面的 Meta（可信的插件间通道）严格隔离，二者不得互相写入。
 	RequestMeta mcp.Meta
 	Tools       func() []ToolInfo // 查全部工具，tools/list 过滤用；由基座在构造 Call 时填充，插件调用前判 nil

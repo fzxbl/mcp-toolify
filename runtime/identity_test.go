@@ -250,15 +250,21 @@ func TestMetaIdentityIgnoredWhenTokenNotTrusted(t *testing.T) {
 }
 
 func TestMetaIdentityIgnoresNonStringAndEmpty(t *testing.T) {
-	for name, m := range map[string]mcp.Meta{
-		"non-string": {"mcp.user": 123},
-		"whitespace": {"mcp.user": "  "},
-		"missing":    {"other": "alice"},
-		"nil":        nil,
-	} {
-		if got, _ := metaIdentityRun(t, "trusted", "", m); got != "" {
-			t.Errorf("%s: Subject.ID = %q, want empty", name, got)
-		}
+	tests := []struct {
+		name string
+		meta mcp.Meta
+	}{
+		{"non-string", mcp.Meta{"mcp.user": 123}},
+		{"whitespace", mcp.Meta{"mcp.user": "  "}},
+		{"missing", mcp.Meta{"other": "alice"}},
+		{"nil", nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, _ := metaIdentityRun(t, "trusted", "", tc.meta); got != "" {
+				t.Errorf("Subject.ID = %q, want empty", got)
+			}
+		})
 	}
 }
 

@@ -54,7 +54,6 @@ identity_headers = ["X-MCP-User"]
 #     客户端无法伪造时才开启。
 # meta_identity_key = "mcp.user"
 
-
 # ── Required plugins (top-level key) ───────────────────────────────────────
 # EN: Plugins that MUST be installed; a missing one fails startup. After full
 #     pluginization the base no longer knows what "auditing" means — forgetting to

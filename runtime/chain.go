@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"maps"
 	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -101,7 +102,7 @@ func newCall(ctx context.Context, method string, req mcp.Request) *Call {
 	if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && p != nil {
 		c.Tool = p.Name
 		c.Args = p.Arguments
-		c.RequestMeta = p.Meta
+		c.RequestMeta = maps.Clone(p.Meta) // 浅拷贝，插件改不到 SDK 请求的 live _meta
 		if info, ok := LookupTool(p.Name); ok {
 			c.Labels = info.AllLabels()
 		}
