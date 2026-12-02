@@ -3,8 +3,11 @@ package confirm
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -224,6 +227,31 @@ func (c *feishuClient) SendConfirmCard(ctx context.Context, receiveIDType, recei
 		return fmt.Errorf("feishu send message: code %d: %s", res.Code, strings.TrimSpace(res.Msg))
 	}
 	return nil
+}
+
+// feishuDecrypt 解飞书加密回调的 {"encrypt":...}：base64 解码后 key=sha256(encryptKey) 的
+// AES-256-CBC，前 16 字节为 IV，其余密文须为块整数倍，末尾 PKCS7 填充。返回明文 JSON。
+func feishuDecrypt(encrypt, key string) (string, error) {
+	buf, err := base64.StdEncoding.DecodeString(encrypt)
+	if err != nil {
+		return "", fmt.Errorf("base64 解码: %w", err)
+	}
+	if len(buf) <= aes.BlockSize || (len(buf)-aes.BlockSize)%aes.BlockSize != 0 {
+		return "", fmt.Errorf("密文长度非法: %d", len(buf))
+	}
+	sum := sha256.Sum256([]byte(key))
+	block, err := aes.NewCipher(sum[:])
+	if err != nil {
+		return "", err
+	}
+	iv, data := buf[:aes.BlockSize], buf[aes.BlockSize:]
+	cipher.NewCBCDecrypter(block, iv).CryptBlocks(data, data)
+	// 去 PKCS7 填充，校验填充合法（防越界/伪造）。
+	n := int(data[len(data)-1])
+	if n <= 0 || n > aes.BlockSize || n > len(data) {
+		return "", fmt.Errorf("PKCS7 填充非法")
+	}
+	return string(data[:len(data)-n]), nil
 }
 
 // verifyCardSignature 校验卡片回调签名：hex(sha256(timestamp+nonce+encryptKey+rawBody))。
