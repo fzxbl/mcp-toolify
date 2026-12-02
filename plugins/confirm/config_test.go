@@ -1,0 +1,113 @@
+package confirm
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func validSection(t *testing.T) Section {
+	t.Helper()
+	t.Setenv("CF_SECRET", "s3cret")
+	t.Setenv("CF_KEY", "k3y")
+	return Section{
+		Confirm:           []string{"risk=high", "env in (prod)"},
+		AppID:             "cli_x",
+		AppSecretEnv:      "CF_SECRET",
+		CardEncryptKeyEnv: "CF_KEY",
+	}
+}
+
+func TestConfigNormalizeOK(t *testing.T) {
+	got, err := validSection(t).normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.identityType != "open_id" || got.timeout != 300*time.Second {
+		t.Fatalf("defaults: %q %v", got.identityType, got.timeout)
+	}
+	if got.appSecret != "s3cret" || got.encryptKey != "k3y" {
+		t.Fatalf("secrets: %q %q", got.appSecret, got.encryptKey)
+	}
+	if len(got.selectors) != 2 || len(got.selectorExprs) != 2 {
+		t.Fatalf("selectors: %d %d", len(got.selectors), len(got.selectorExprs))
+	}
+}
+
+func TestConfigNormalizeErrors(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*Section)
+		want   string
+	}{
+		{"empty confirm", func(s *Section) { s.Confirm = nil }, "confirm"},
+		{"bad selector", func(s *Section) { s.Confirm = []string{"risk=="} }, "selector"},
+		{"bad identity", func(s *Section) { s.IdentityType = "email" }, "identity_type"},
+		{"timeout zero", func(s *Section) { s.Timeout = "0" }, "timeout"},
+		{"timeout negative", func(s *Section) { s.Timeout = "-5s" }, "timeout"},
+		{"timeout garbage", func(s *Section) { s.Timeout = "abc" }, "timeout"},
+		{"secret env unset name", func(s *Section) { s.AppSecretEnv = "CF_NOPE_UNSET" }, "app_secret_env"},
+		{"secret env empty name", func(s *Section) { s.AppSecretEnv = "" }, "app_secret_env"},
+		{"key env unset name", func(s *Section) { s.CardEncryptKeyEnv = "CF_NOPE_UNSET" }, "card_encrypt_key_env"},
+		{"key env empty name", func(s *Section) { s.CardEncryptKeyEnv = "" }, "card_encrypt_key_env"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := validSection(t)
+			c.mutate(&s)
+			_, err := s.normalize()
+			if err == nil {
+				t.Fatal("want error")
+			}
+			if !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("error %q lacks %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestConfigEmptyEnvValue(t *testing.T) {
+	s := validSection(t)
+	t.Setenv("CF_SECRET", "")
+	if _, err := s.normalize(); err == nil {
+		t.Fatal("empty secret value must error")
+	}
+	s = validSection(t)
+	t.Setenv("CF_KEY", "")
+	if _, err := s.normalize(); err == nil {
+		t.Fatal("empty key value must error")
+	}
+}
+
+func TestConfigIdentityAndTimeout(t *testing.T) {
+	for _, id := range []string{"open_id", "user_id", "union_id"} {
+		s := validSection(t)
+		s.IdentityType = id
+		got, err := s.normalize()
+		if err != nil || got.identityType != id {
+			t.Fatalf("%s: %v %q", id, err, got.identityType)
+		}
+	}
+	s := validSection(t)
+	s.Timeout = "90s"
+	got, err := s.normalize()
+	if err != nil || got.timeout != 90*time.Second {
+		t.Fatalf("timeout: %v %v", err, got.timeout)
+	}
+}
+
+func TestMatchConfirm(t *testing.T) {
+	s, err := validSection(t).normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expr, ok := matchConfirm(s, map[string]string{"risk": "high", "env": "prod"}); !ok || expr != "risk=high" {
+		t.Fatalf("first match: %q %v", expr, ok)
+	}
+	if expr, ok := matchConfirm(s, map[string]string{"env": "prod"}); !ok || expr != "env in (prod)" {
+		t.Fatalf("second match: %q %v", expr, ok)
+	}
+	if expr, ok := matchConfirm(s, map[string]string{"risk": "low"}); ok || expr != "" {
+		t.Fatalf("miss: %q %v", expr, ok)
+	}
+}
