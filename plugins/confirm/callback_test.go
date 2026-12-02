@@ -29,7 +29,8 @@ func cbBody(action, token, idField, id string) string {
 func event2(action, cardToken, openID string) string {
 	return `{"schema":"2.0","header":{"event_type":"card.action.trigger","token":"vt"},` +
 		`"event":{"operator":{"open_id":"` + openID + `"},` +
-		`"action":{"tag":"button","value":{"action":"` + action + `","token":"` + cardToken + `"}}}}`
+		`"action":{"tag":"button","value":{"action":"` + action + `","token":"` + cardToken + `",` +
+		`"tool":"siflow.pod_open","rule":"capability=write","requester":"` + openID + `","params":"{}"}}}}`
 }
 
 // encReq 把明文事件按飞书加密信封 {"encrypt":...} 包好，并对该密文 body 签名（签名覆盖原始 body）。
@@ -89,8 +90,10 @@ func TestCallbackEncrypted(t *testing.T) {
 		_, h, ch := setup()
 		rec := run(h, encReq(t, event2("approve", "tok", "ou_req"), testKey))
 		d, ok := recv(ch)
+		body := rec.Body.String()
 		if rec.Code != 200 || !ok || !d.Approved || d.Kind != "approved" || d.Operator != "ou_req" ||
-			!strings.Contains(rec.Body.String(), "已同意") || strings.Contains(rec.Body.String(), `"tag":"action"`) {
+			!strings.Contains(body, "已同意") || strings.Contains(body, `"action":"approve"`) ||
+			!strings.Contains(body, "siflow.pod_open") {
 			t.Fatalf("%d %s %+v %v", rec.Code, rec.Body, d, ok)
 		}
 	})
@@ -179,7 +182,7 @@ func TestCallback(t *testing.T) {
 		rec := run(h, signedReq(cbBody("approve", "tok", "open_id", "ou_req"), testKey))
 		d, ok := recv(ch)
 		body := rec.Body.String()
-		if rec.Code != 200 || !strings.Contains(body, "已同意") || strings.Contains(body, `"tag":"action"`) || !ok || !d.Approved || d.Kind != "approved" || d.Operator != "ou_req" || d.Token != "tok" || d.DecidedAt.IsZero() {
+		if rec.Code != 200 || !strings.Contains(body, "已同意") || strings.Contains(body, `"action":"approve"`) || !ok || !d.Approved || d.Kind != "approved" || d.Operator != "ou_req" || d.Token != "tok" || d.DecidedAt.IsZero() {
 			t.Fatalf("%d %s %+v %v", rec.Code, rec.Body, d, ok)
 		}
 	})

@@ -42,6 +42,11 @@ type callbackAction struct {
 type callbackValue struct {
 	Action string `json:"action"`
 	Token  string `json:"token"`
+	// 以下为发卡时塞进按钮 value 的操作详情，飞书回调原样回传，供点击后重建「原卡内容 + 状态」。
+	Tool      string `json:"tool"`
+	Rule      string `json:"rule"`
+	Requester string `json:"requester"`
+	Params    string `json:"params"`
 }
 
 // parse 读取按钮 value，可能是 JSON 对象，也可能是 JSON 编码的字符串。
@@ -189,8 +194,8 @@ func newCallbackHandler(w *waiters, encryptKey, identityType string) http.Handle
 			kind = "expired"
 		}
 		rw.Header().Set("Content-Type", "application/json")
-		// 回传新卡片，飞书据此把被点击的卡片原地替换为无按钮的状态卡。
-		body, err := cardCallbackResponse(kind, buildResultCard(kind, operator))
+		// 回传新卡片：保留原卡内容（来自 val 回传的操作详情）、底部按钮换成状态文字，飞书据此原地替换。
+		body, err := cardCallbackResponse(kind, buildDecidedCard(kind, val))
 		if err != nil {
 			// 回执卡片序列化失败不该发生；决策已投递、不影响放行，退回空响应即可。
 			_, _ = rw.Write([]byte("{}"))

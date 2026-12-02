@@ -171,32 +171,50 @@ func paramsSummary(raw json.RawMessage) string {
 	return truncateBytes(text, feishuParamsSummaryMax)
 }
 
+// confirmCardTitle 是确认卡与结果卡共用的标题。
+const confirmCardTitle = "操作确认"
+
+// cardHeader 构造卡片标题栏，template 决定配色（red 待确认 / green 已同意 / grey 已超时 等）。
+func cardHeader(template string) map[string]interface{} {
+	return map[string]interface{}{
+		"title":    map[string]interface{}{"tag": "plain_text", "content": confirmCardTitle},
+		"template": template,
+	}
+}
+
+// confirmBodyElements 渲染操作详情（工具/命中规则/发起人 + 参数），发卡与结果卡共用，保证点击后卡片内容不变。
+// 参数摘要用 plain_text，避免模型可控的入参注入 lark_md/@ 标记误导审批人。
+func confirmBodyElements(tool, rule, requester, params string) []interface{} {
+	md := fmt.Sprintf("**工具**: %s\n**命中规则**: %s\n**发起人**: %s", tool, rule, requester)
+	return []interface{}{
+		map[string]interface{}{"tag": "div", "text": map[string]interface{}{"tag": "lark_md", "content": md}},
+		map[string]interface{}{"tag": "div", "text": map[string]interface{}{"tag": "plain_text", "content": "参数: " + params}},
+	}
+}
+
 func buildConfirmCard(token string, op Operation) map[string]interface{} {
+	params := paramsSummary(op.Params)
 	button := func(text, typ, choice string) map[string]interface{} {
 		return map[string]interface{}{
-			"tag":   "button",
-			"text":  map[string]interface{}{"tag": "plain_text", "content": text},
-			"type":  typ,
-			"value": map[string]interface{}{"token": token, "action": choice},
+			"tag":  "button",
+			"text": map[string]interface{}{"tag": "plain_text", "content": text},
+			"type": typ,
+			// value 携带 token/选择 + 操作详情；飞书回调会原样回传，供点击后重建「原卡内容 + 状态行」。
+			"value": map[string]interface{}{
+				"token": token, "action": choice,
+				"tool": op.Tool, "rule": op.MatchedSelector, "requester": op.Requester, "params": params,
+			},
 		}
 	}
-	md := fmt.Sprintf("**工具**: %s\n**命中规则**: %s\n**发起人**: %s",
-		op.Tool, op.MatchedSelector, op.Requester)
+	els := append(confirmBodyElements(op.Tool, op.MatchedSelector, op.Requester, params),
+		map[string]interface{}{"tag": "action", "actions": []interface{}{
+			button("同意", "primary", "approve"),
+			button("拒绝", "danger", "reject"),
+		}})
 	return map[string]interface{}{
-		"config": map[string]interface{}{"update_multi": true},
-		"header": map[string]interface{}{
-			"title":    map[string]interface{}{"tag": "plain_text", "content": "高危操作确认"},
-			"template": "red",
-		},
-		"elements": []interface{}{
-			map[string]interface{}{"tag": "div", "text": map[string]interface{}{"tag": "lark_md", "content": md}},
-			// 参数摘要由模型控制，必须用 plain_text，避免注入 lark_md/@ 标记误导审批人。
-			map[string]interface{}{"tag": "div", "text": map[string]interface{}{"tag": "plain_text", "content": "参数: " + paramsSummary(op.Params)}},
-			map[string]interface{}{"tag": "action", "actions": []interface{}{
-				button("同意", "primary", "approve"),
-				button("拒绝", "danger", "reject"),
-			}},
-		},
+		"config":   map[string]interface{}{"update_multi": true},
+		"header":   cardHeader("red"),
+		"elements": els,
 	}
 }
 
@@ -261,35 +279,42 @@ func verifyCardSignature(timestamp, nonce, encryptKey, rawBody, signature string
 	return subtle.ConstantTimeCompare([]byte(expected), []byte(signature)) == 1
 }
 
-// resultMeta 把结果 kind 映射到状态卡标题配色、状态文案与 toast 文案。
-var resultMeta = map[string]struct{ template, label, toast string }{
-	"approved": {"green", "✅ 已同意", "已同意"},
-	"rejected": {"red", "❌ 已拒绝", "已拒绝"},
-	"expired":  {"grey", "⏱ 已超时，操作未执行", "已超时，未执行"},
+// resultMeta 把结果 kind 映射到卡片标题配色、状态文字、按钮样式与 toast 文案。
+var resultMeta = map[string]struct{ template, label, btnType, toast string }{
+	"approved": {"green", "✅ 已同意", "primary", "已同意"},
+	"rejected": {"red", "❌ 已拒绝", "danger", "已拒绝"},
+	"expired":  {"grey", "⏱ 已超时，未执行", "default", "已超时，未执行"},
 }
 
-// buildResultCard 构造审批后原地替换用的状态卡：无按钮，显示状态文案 + 处理人 + 时间。
-// kind ∈ {"approved","rejected","expired"}；未知 kind 按 expired 处理（fail-safe，不呈现放行）。
-// 正文用 plain_text（operator 是 id，无需 markdown）。发卡时已带 config.update_multi，便于原地更新。
-func buildResultCard(kind, operator string) map[string]interface{} {
+// buildDecidedCard 构造审批后原地替换的卡片：保留原卡内容（工具/命中规则/发起人/参数），
+// 底部「同意/拒绝」按钮换成不可点的纯状态文字（已同意/已拒绝/已超时，未执行），无按钮。
+// 操作详情来自回调回传的按钮 value（v），故点击后内容不变；v 为空（如超时未命中）时只渲染标题 + 状态。
+// kind 未知按 expired 处理（fail-safe）。
+func buildDecidedCard(kind string, v callbackValue) map[string]interface{} {
 	m, ok := resultMeta[kind]
 	if !ok {
 		m = resultMeta["expired"]
 	}
-	content := m.label
-	if operator != "" && kind != "expired" {
-		content += "\n处理人: " + operator
+	var els []interface{}
+	if v.Tool != "" || v.Requester != "" || v.Params != "" {
+		els = append(els, confirmBodyElements(v.Tool, v.Rule, v.Requester, v.Params)...)
 	}
-	content += "\n时间: " + time.Now().Format("2006-01-02 15:04:05")
+	// 状态用一个「禁用、占满整行」的按钮呈现（比纯文字更显眼）；disabled 不可点，且不带 value，
+	// 即便某些客户端忽略 disabled 被点到，也无 token、不触发任何决策。
+	statusBtn := map[string]interface{}{
+		"tag":      "button",
+		"text":     map[string]interface{}{"tag": "plain_text", "content": m.label},
+		"type":     m.btnType,
+		"disabled": true,
+		"width":    "fill", // 占满卡片宽度
+	}
+	els = append(els, map[string]interface{}{
+		"tag": "action", "layout": "fill", "actions": []interface{}{statusBtn},
+	})
 	return map[string]interface{}{
-		"config": map[string]interface{}{"update_multi": true},
-		"header": map[string]interface{}{
-			"title":    map[string]interface{}{"tag": "plain_text", "content": "高危操作确认"},
-			"template": m.template,
-		},
-		"elements": []interface{}{
-			map[string]interface{}{"tag": "div", "text": map[string]interface{}{"tag": "plain_text", "content": content}},
-		},
+		"config":   map[string]interface{}{"update_multi": true},
+		"header":   cardHeader(m.template),
+		"elements": els,
 	}
 }
 
