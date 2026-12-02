@@ -149,7 +149,7 @@ func Install(r *runtime.Registry) error {
 		log.Log(context.Background(), slog.LevelInfo, "[mcp] confirm: "+string(b))
 	}
 	r.RoutePublic(routePattern, newCallbackHandler(w, sec.encryptKey, idType))
-	runtime.RegisterOwnerRoutedRoute(routePattern, tokenFromCallbackBody)
+	runtime.RegisterOwnerRoutedRoute(routePattern, tokenExtractor(sec.encryptKey))
 	r.Use(middleware(sec, confirmer, emit))
 	log.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
 		"[mcp] confirm: selectors=%d timeout=%s identity_type=%s 身份为空将一律拒绝",

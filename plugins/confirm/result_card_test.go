@@ -28,38 +28,46 @@ func cardHasTag(v interface{}, tag string) bool {
 	return false
 }
 
-func TestBuildResultCard(t *testing.T) {
+func TestBuildDecidedCard(t *testing.T) {
+	v := callbackValue{Tool: "siflow.pod_open", Rule: "capability=write", Requester: "ou_req", Params: "{...}"}
 	cases := []struct {
-		kind         string
-		wantTemplate string
-		wantText     string
+		kind, wantTemplate, wantLabel string
 	}{
 		{"approved", "green", "已同意"},
 		{"rejected", "red", "已拒绝"},
-		{"expired", "grey", "已超时"},
+		{"expired", "grey", "已超时，未执行"},
 	}
 	for _, c := range cases {
 		t.Run(c.kind, func(t *testing.T) {
-			card := buildResultCard(c.kind, "ou_req")
-			b, err := json.Marshal(card)
-			if err != nil {
-				t.Fatal(err)
+			card := buildDecidedCard(c.kind, v)
+			s := string(mustMarshal(t, card))
+			// 标题是「操作确认」（不是「高危操作确认」）
+			if !strings.Contains(s, "操作确认") || strings.Contains(s, "高危操作确认") {
+				t.Fatalf("标题应为「操作确认」: %s", s)
 			}
-			s := string(b)
 			if !strings.Contains(s, `"template":"`+c.wantTemplate+`"`) {
-				t.Fatalf("want template %q in %s", c.wantTemplate, s)
+				t.Fatalf("want template %q: %s", c.wantTemplate, s)
 			}
-			if !strings.Contains(s, c.wantText) {
-				t.Fatalf("want text %q in %s", c.wantText, s)
+			if !strings.Contains(s, c.wantLabel) {
+				t.Fatalf("want 状态文字 %q: %s", c.wantLabel, s)
 			}
-			if cardHasTag(card, "action") || cardHasTag(card, "button") {
-				t.Fatalf("结果卡不应有按钮: %s", s)
+			// 原卡内容保留（工具/发起人）
+			if !strings.Contains(s, "siflow.pod_open") || !strings.Contains(s, "ou_req") {
+				t.Fatalf("应保留原卡的工具/发起人: %s", s)
+			}
+			// 状态是禁用按钮（不可点），且不带可再次触发的 approve/reject value
+			if !strings.Contains(s, `"disabled":true`) {
+				t.Fatalf("状态应为禁用按钮: %s", s)
+			}
+			if strings.Contains(s, `"action":"approve"`) || strings.Contains(s, `"action":"reject"`) {
+				t.Fatalf("结果卡不应保留可点的 approve/reject value: %s", s)
 			}
 		})
 	}
-	// approved/rejected 展示处理人
-	if !strings.Contains(string(mustMarshal(t, buildResultCard("approved", "ou_req"))), "ou_req") {
-		t.Fatal("approved 卡应显示处理人 operator")
+	// value 为空（如超时未命中）→ 只渲染标题 + 状态，不含空字段 body
+	empty := string(mustMarshal(t, buildDecidedCard("expired", callbackValue{})))
+	if !strings.Contains(empty, "已超时，未执行") {
+		t.Fatalf("空 value 的 expired 卡应含状态: %s", empty)
 	}
 }
 
@@ -79,7 +87,7 @@ func TestCardCallbackResponse(t *testing.T) {
 		{"rejected", "已拒绝"},
 		{"expired", "未执行"},
 	} {
-		b, err := cardCallbackResponse(tc.kind, buildResultCard(tc.kind, "ou_req"))
+		b, err := cardCallbackResponse(tc.kind, buildDecidedCard(tc.kind, callbackValue{}))
 		if err != nil {
 			t.Fatal(err)
 		}

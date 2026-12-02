@@ -25,20 +25,109 @@ func cbBody(action, token, idField, id string) string {
 	return `{"operator":{"` + idField + `":"` + id + `"},"action":{"value":{"action":"` + action + `","token":"` + token + `"}}}`
 }
 
-func TestTokenFromCallbackBody(t *testing.T) {
-	body := cbBody("approve", "tok1", "open_id", "ou_1")
+// event2 产出 schema 2.0 的 card.action.trigger 明文事件（真实飞书形状，operator/action 在 event 下）。
+func event2(action, cardToken, openID string) string {
+	return `{"schema":"2.0","header":{"event_type":"card.action.trigger","token":"vt"},` +
+		`"event":{"operator":{"open_id":"` + openID + `"},` +
+		`"action":{"tag":"button","value":{"action":"` + action + `","token":"` + cardToken + `",` +
+		`"tool":"siflow.pod_open","rule":"capability=write","requester":"` + openID + `","params":"{}"}}}}`
+}
+
+// encReq 把明文事件按飞书加密信封 {"encrypt":...} 包好，并对该密文 body 签名（签名覆盖原始 body）。
+func encReq(t *testing.T, plaintext, key string) *http.Request {
+	body := `{"encrypt":"` + testEncrypt(t, plaintext, key) + `"}`
+	return signedReq(body, key)
+}
+
+// unsignedReq 产出无签名、明文 body 的请求（用于防伪造用例）。
+func unsignedReq(body string) *http.Request {
+	return httptest.NewRequest(http.MethodPost, routePattern, strings.NewReader(body))
+}
+
+func TestTokenExtractor(t *testing.T) {
+	ex := tokenExtractor(testKey)
+	// 明文 schema 2.0 事件：解出 event.action.value.token，且 body 读后可再读（复位）。
+	body := event2("approve", "tok1", "ou_1")
 	r := httptest.NewRequest(http.MethodPost, routePattern, strings.NewReader(body))
-	if got := tokenFromCallbackBody(r); got != "tok1" {
-		t.Fatalf("token=%q", got)
+	if got := ex(r); got != "tok1" {
+		t.Fatalf("plaintext token=%q", got)
 	}
-	b, _ := io.ReadAll(r.Body)
-	if string(b) != body {
+	if b, _ := io.ReadAll(r.Body); string(b) != body {
 		t.Fatalf("body not reset: %q", b)
 	}
+	// 加密信封：解密后解出 token。
+	encBody := `{"encrypt":"` + testEncrypt(t, event2("approve", "tok2", "ou_1"), testKey) + `"}`
+	re := httptest.NewRequest(http.MethodPost, routePattern, strings.NewReader(encBody))
+	if got := ex(re); got != "tok2" {
+		t.Fatalf("encrypted token=%q", got)
+	}
+	if b, _ := io.ReadAll(re.Body); string(b) != encBody {
+		t.Fatalf("encrypted body not reset")
+	}
+	// 无 token 的 body → 空。
 	r2 := httptest.NewRequest(http.MethodPost, routePattern, strings.NewReader(`{"a":1}`))
-	if got := tokenFromCallbackBody(r2); got != "" {
+	if got := ex(r2); got != "" {
 		t.Fatalf("want empty, got %q", got)
 	}
+}
+
+func TestCallbackEncrypted(t *testing.T) {
+	setup := func() (*waiters, http.Handler, <-chan Decision) {
+		w := newWaiters()
+		ch, _ := w.register("tok", "ou_req")
+		return w, newCallbackHandler(w, testKey, "open_id"), ch
+	}
+	recv := func(ch <-chan Decision) (Decision, bool) {
+		select {
+		case d := <-ch:
+			return d, true
+		default:
+			return Decision{}, false
+		}
+	}
+
+	t.Run("encrypted approve by requester", func(t *testing.T) {
+		_, h, ch := setup()
+		rec := run(h, encReq(t, event2("approve", "tok", "ou_req"), testKey))
+		d, ok := recv(ch)
+		body := rec.Body.String()
+		if rec.Code != 200 || !ok || !d.Approved || d.Kind != "approved" || d.Operator != "ou_req" ||
+			!strings.Contains(body, "已同意") || strings.Contains(body, `"action":"approve"`) ||
+			!strings.Contains(body, "siflow.pod_open") {
+			t.Fatalf("%d %s %+v %v", rec.Code, rec.Body, d, ok)
+		}
+	})
+	t.Run("encrypted bad signature", func(t *testing.T) {
+		_, h, ch := setup()
+		body := `{"encrypt":"` + testEncrypt(t, event2("approve", "tok", "ou_req"), testKey) + `"}`
+		rec := run(h, signedReq(body, "wrong-key")) // 用错 key 签名
+		if rec.Code != 401 || strings.Contains(rec.Body.String(), "card") {
+			t.Fatalf("want 401 no card: %d %s", rec.Code, rec.Body)
+		}
+		if _, ok := recv(ch); ok {
+			t.Fatal("delivered")
+		}
+	})
+	t.Run("encrypted url_verification", func(t *testing.T) {
+		_, h, ch := setup()
+		rec := run(h, encReq(t, `{"type":"url_verification","challenge":"c2"}`, testKey))
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"challenge":"c2"`) {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		if _, ok := recv(ch); ok {
+			t.Fatal("delivered")
+		}
+	})
+	t.Run("forgery guard: unsigned plaintext card action rejected", func(t *testing.T) {
+		_, h, ch := setup()
+		rec := run(h, unsignedReq(event2("approve", "tok", "ou_req")))
+		if rec.Code == 200 && strings.Contains(rec.Body.String(), "已同意") {
+			t.Fatalf("unsigned plaintext card action must not be approved: %d %s", rec.Code, rec.Body)
+		}
+		if _, ok := recv(ch); ok {
+			t.Fatal("delivered a forged unsigned card action")
+		}
+	})
 }
 
 func run(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
@@ -93,7 +182,7 @@ func TestCallback(t *testing.T) {
 		rec := run(h, signedReq(cbBody("approve", "tok", "open_id", "ou_req"), testKey))
 		d, ok := recv(ch)
 		body := rec.Body.String()
-		if rec.Code != 200 || !strings.Contains(body, "已同意") || strings.Contains(body, `"tag":"action"`) || !ok || !d.Approved || d.Kind != "approved" || d.Operator != "ou_req" || d.Token != "tok" || d.DecidedAt.IsZero() {
+		if rec.Code != 200 || !strings.Contains(body, "已同意") || strings.Contains(body, `"action":"approve"`) || !ok || !d.Approved || d.Kind != "approved" || d.Operator != "ou_req" || d.Token != "tok" || d.DecidedAt.IsZero() {
 			t.Fatalf("%d %s %+v %v", rec.Code, rec.Body, d, ok)
 		}
 	})

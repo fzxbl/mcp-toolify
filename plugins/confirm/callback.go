@@ -42,6 +42,11 @@ type callbackAction struct {
 type callbackValue struct {
 	Action string `json:"action"`
 	Token  string `json:"token"`
+	// 以下为发卡时塞进按钮 value 的操作详情，飞书回调原样回传，供点击后重建「原卡内容 + 状态」。
+	Tool      string `json:"tool"`
+	Rule      string `json:"rule"`
+	Requester string `json:"requester"`
+	Params    string `json:"params"`
 }
 
 // parse 读取按钮 value，可能是 JSON 对象，也可能是 JSON 编码的字符串。
@@ -60,6 +65,7 @@ func (a callbackAction) parse() (v callbackValue) {
 }
 
 type callbackPayload struct {
+	Encrypt   string `json:"encrypt"` // 加密模式下整个 body 为 {"encrypt":...}
 	Type      string `json:"type"`
 	Challenge string `json:"challenge"`
 	operatorIDs
@@ -93,23 +99,47 @@ func (p callbackPayload) operator(identityType string) string {
 	return ""
 }
 
-// tokenFromCallbackBody 是 owner 路由的 token 提取器：只解析按钮 token，
-// 不验签、不决策，并复位 r.Body 以便反向代理把完整 body 转给 owner 副本。
-func tokenFromCallbackBody(r *http.Request) string {
-	if r.Body == nil {
-		return ""
+// decodePayload 解出回调明文：若 body 是 {"encrypt":...} 则用 encryptKey 解密后解析，
+// 否则直接解析。encrypted 标明是否为加密信封（供防伪造判定）。
+func decodePayload(raw []byte, encryptKey string) (p callbackPayload, encrypted bool, err error) {
+	var env callbackPayload
+	if err = json.Unmarshal(raw, &env); err != nil {
+		return
 	}
-	raw, _ := io.ReadAll(io.LimitReader(r.Body, maxCallbackBody))
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-	var p callbackPayload
-	if json.Unmarshal(raw, &p) != nil {
-		return ""
+	if env.Encrypt == "" {
+		return env, false, nil
 	}
-	return p.value().Token
+	dec, derr := feishuDecrypt(env.Encrypt, encryptKey)
+	if derr != nil {
+		return p, true, derr
+	}
+	if err = json.Unmarshal([]byte(dec), &p); err != nil {
+		return p, true, err
+	}
+	return p, true, nil
 }
 
-// newCallbackHandler 处理飞书卡片回调。验签失败、token 未知或动作无法识别时
-// 一律不放行；点击人不是发起人时按拒绝投递。不在此发审计。
+// tokenExtractor 返回 owner 路由的 token 提取器：解析按钮 token（加密时先用 encryptKey 解密），
+// 不验签、不决策，并复位 r.Body 以便反向代理把完整 body 转给 owner 副本。
+func tokenExtractor(encryptKey string) func(*http.Request) string {
+	return func(r *http.Request) string {
+		if r.Body == nil {
+			return ""
+		}
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, maxCallbackBody))
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		p, _, err := decodePayload(raw, encryptKey)
+		if err != nil {
+			return ""
+		}
+		return p.value().Token
+	}
+}
+
+// newCallbackHandler 处理飞书卡片回调（事件订阅 card.action.trigger，schema 2.0）。
+// 加密模式：body 为 {"encrypt:...}，带 X-Lark-Signature。流程：验签（有签名则校验，对原始 body）→
+// 解密得明文 → url_verification 回显 challenge → 否则防伪造（既非加密又无签名的 card action 拒绝）→
+// 按 2.0 字段解析放行。验签失败、解密失败、取不到 token/operator 一律不放行；不在此发审计。
 func newCallbackHandler(w *waiters, encryptKey, identityType string) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -121,8 +151,17 @@ func newCallbackHandler(w *waiters, encryptKey, identityType string) http.Handle
 			http.Error(rw, "bad request", http.StatusBadRequest)
 			return
 		}
-		var p callbackPayload
-		if err := json.Unmarshal(raw, &p); err != nil {
+		sig := r.Header.Get("X-Lark-Signature")
+		if sig != "" && !verifyCardSignature(
+			r.Header.Get("X-Lark-Request-Timestamp"),
+			r.Header.Get("X-Lark-Request-Nonce"),
+			encryptKey, string(raw), sig) {
+			http.Error(rw, "invalid signature", http.StatusUnauthorized)
+			return
+		}
+		p, encrypted, err := decodePayload(raw, encryptKey)
+		if err != nil {
+			// 含 encrypt 却解密失败 → 视为无效（密钥不符/伪造），不放行。
 			http.Error(rw, "bad request", http.StatusBadRequest)
 			return
 		}
@@ -131,12 +170,9 @@ func newCallbackHandler(w *waiters, encryptKey, identityType string) http.Handle
 			_ = json.NewEncoder(rw).Encode(map[string]string{"challenge": p.Challenge})
 			return
 		}
-		if !verifyCardSignature(
-			r.Header.Get("X-Lark-Request-Timestamp"),
-			r.Header.Get("X-Lark-Request-Nonce"),
-			encryptKey, string(raw),
-			r.Header.Get("X-Lark-Signature")) {
-			http.Error(rw, "invalid signature", http.StatusUnauthorized)
+		// 防伪造：card action 必须「加密（能用我们的 key 解出）」或「带已验签名」其一，否则拒绝。
+		if !encrypted && sig == "" {
+			http.Error(rw, "unauthenticated card action", http.StatusBadRequest)
 			return
 		}
 		val := p.value()
@@ -158,8 +194,8 @@ func newCallbackHandler(w *waiters, encryptKey, identityType string) http.Handle
 			kind = "expired"
 		}
 		rw.Header().Set("Content-Type", "application/json")
-		// 回传新卡片，飞书据此把被点击的卡片原地替换为无按钮的状态卡。
-		body, err := cardCallbackResponse(kind, buildResultCard(kind, operator))
+		// 回传新卡片：保留原卡内容（来自 val 回传的操作详情）、底部按钮换成状态文字，飞书据此原地替换。
+		body, err := cardCallbackResponse(kind, buildDecidedCard(kind, val))
 		if err != nil {
 			// 回执卡片序列化失败不该发生；决策已投递、不影响放行，退回空响应即可。
 			_, _ = rw.Write([]byte("{}"))
