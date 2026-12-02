@@ -462,8 +462,8 @@ func (r *Registry) validate() error {
 	return nil
 }
 
-// baseFileConfig 是基座自己那部分配置：[[tokens]]、identity_headers、
-// trust_identity_header 与 required_plugins。
+// baseFileConfig 是基座自己那部分配置：[[tokens]]（含按 token 的 trust_meta_identity）、
+// identity_headers、trust_identity_header、meta_identity_key 与 required_plugins。
 // 插件段落由各插件用 Registry.Config 自行解码并认领。
 type baseFileConfig struct {
 	Tokens              []TokenConfig `toml:"tokens"`

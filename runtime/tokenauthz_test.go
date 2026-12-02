@@ -584,6 +584,13 @@ func TestMetaIdentityStartupValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("meta_identity_key 仅含空白视为未配置，启动失败", func(t *testing.T) {
+		_, err := NewTokenAuthz(TokenAuthzConfig{Tokens: tokens, MetaIdentityKey: "   "})
+		if err == nil || !strings.Contains(err.Error(), "meta_identity_key") {
+			t.Fatalf("期望 meta_identity_key 相关错误，实际：%v", err)
+		}
+	})
+
 	t.Run("配置了 meta_identity_key 则通过且规则标记为信任", func(t *testing.T) {
 		az, err := NewTokenAuthz(TokenAuthzConfig{Tokens: tokens, MetaIdentityKey: " mcp.user "})
 		if err != nil {

@@ -35,7 +35,7 @@ type TokenConfig struct {
 }
 
 // TokenAuthzConfig 是 token 准入与身份解析的配置（对应 TOML 里的 [[tokens]]、
-// identity_headers 与 trust_identity_header），供配置加载器一次性解出后交给 NewTokenAuthz。
+// identity_headers、trust_identity_header 与 meta_identity_key），供配置加载器一次性解出后交给 NewTokenAuthz。
 type TokenAuthzConfig struct {
 	Tokens []TokenConfig `toml:"tokens"`
 	// IdentityHeaders 指定取调用人身份的请求头名（有序）：按从前到后的顺序，取第一个

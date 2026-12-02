@@ -150,6 +150,7 @@ token = "replace-with-another-random-secret"
 name = "ops-agent"
 applicant = "your-id"
 identity = "fixed:ops-robot"
+# trust_meta_identity = true   # needs top-level meta_identity_key / 需先配置顶层 meta_identity_key
 allow = [
   "capability=read",
   "capability=write,risk in (low,medium),pkg in (orders,users)",
