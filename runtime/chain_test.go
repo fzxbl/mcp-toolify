@@ -292,3 +292,17 @@ func TestAsMCPMiddleware(t *testing.T) {
 		t.Errorf("filtered list = %#v", res)
 	}
 }
+
+func TestNewCallProjectsRequestMeta(t *testing.T) {
+	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
+		Name: "x",
+		Meta: mcp.Meta{"user": "alice"},
+	}}
+	c := newCall(context.Background(), "tools/call", req)
+	if c.RequestMeta["user"] != "alice" {
+		t.Errorf("RequestMeta = %v", c.RequestMeta)
+	}
+	if c.Meta != nil {
+		t.Errorf("Call.Meta 被污染: %v", c.Meta)
+	}
+}
