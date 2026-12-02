@@ -1,0 +1,57 @@
+[English](README.md) | 简体中文
+
+[返回中文根 README](../../README.zh-CN.md) ｜ [插件开发文档](../../docs/plugin-development.zh-CN.md)
+
+# confirm —— 人工确认插件（同步、fail-closed）
+
+对标签命中 `[confirm]` 选择器的 `tools/call`，在执行前**同步阻塞**，向发起人推送飞书交互卡片，
+发起人点「同意」后才放行；拒绝、超时或任何异常都不执行。放行与否只取决于卡片回调，模型
+传入的入参无法绕过。
+
+- 链上位置：安装顺序 `audit → confirm → spill`，confirm 在 spill 之前（更外层）。
+  通用的 Registry、安装生命周期和插件顺序契约见[插件开发文档](../../docs/plugin-development.zh-CN.md)。
+- 只拦已被 token-authz 放行、且命中本插件选择器的调用；`deny` 仍是硬拒绝，confirm 不会把它
+  变成可确认。`tools/list` 不受影响。
+- 被拒绝的调用带插件名 `confirm` 返回，会被最外层的 audit 记录。
+
+## 配置
+
+```toml
+[confirm]
+confirm              = ["risk=high"]          # 需要人工确认的标签选择器；任一命中即拦截；不得为空
+app_id               = "cli_xxx"              # 飞书应用 ID
+app_secret_env       = "FEISHU_APP_SECRET"    # 存放 app secret 的环境变量名
+card_encrypt_key_env = "FEISHU_CARD_KEY"      # 存放卡片回调 Encrypt Key 的环境变量名
+identity_type        = "open_id"              # open_id（默认）| user_id | union_id
+timeout              = "300s"                 # 等待确认的时长；省略取 300s
+```
+
+### 字段
+
+- `confirm`：选择器列表，语法同其他插件的选择器。空列表、含空白条目、语法错误都会让启动失败
+  （装了插件却不拦任何工具没有意义）。
+- `app_id`：飞书应用 ID。
+- `app_secret_env` / `card_encrypt_key_env`：只填**环境变量名**，密钥不进配置文件。未配置名字、
+  或环境变量未设置/为空，启动失败。
+- `identity_type`（默认 `open_id`）：接收人 ID 类型，只能是 `open_id`、`user_id`、`union_id`。
+- `timeout`（默认 `300s`）：duration 字符串，必须大于 0。
+
+写错任何一项都让启动失败，不会静默取默认值。
+
+## 使用方必须知道的
+
+1. **fail-closed**：超时、任何异常（发卡失败、回调验签失败等）、取不到发起人身份，一律按
+   **拒绝**处理，工具不会执行。
+2. **`identity_type = user_id` 需要飞书应用开通 user_id 权限**，否则回调里的操作人 ID 为空，
+   每次确认都会被拒绝。`open_id` 不需要额外权限。
+3. **进程重启会丢失在途审批**：重启时未决的请求以拒绝结束，需调用方重新发起。
+
+## 部署前提
+
+- **回调配置为「明文 + 签名」**：飞书后台的卡片回调不要开启加密。`card_encrypt_key_env`
+  只用于签名校验，回调体本身不加密。
+- **回调地址**：在飞书开放平台后台登记
+  `<公网地址>/<挂载前缀>/plugin/confirm/callback`，例如 `/mcp/plugin/confirm/callback`。
+  该路由是公开路由，靠签名校验保护。
+- **发起人身份必须来自可信身份通道**（请求头，或请求 `_meta`），且内容是 `identity_type`
+  对应类型的 ID，这样 `Subject.ID` 才有值。没有身份就无从推送卡片，该调用被拒绝。
