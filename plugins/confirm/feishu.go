@@ -192,18 +192,22 @@ func confirmBodyElements(tool, rule, requester, params string) []interface{} {
 	}
 }
 
-func buildConfirmCard(token string, op Operation) map[string]interface{} {
+func buildConfirmCard(token string, op Operation, ns string) map[string]interface{} {
 	params := paramsSummary(op.Params)
 	button := func(text, typ, choice string) map[string]interface{} {
+		value := map[string]interface{}{
+			"token": token, "action": choice,
+			"tool": op.Tool, "rule": op.MatchedSelector, "requester": op.Requester, "params": params,
+		}
+		if ns != "" {
+			value["ns"] = ns // 供回调按 ns 路由到发卡 Pod；为空时与旧卡字节一致
+		}
 		return map[string]interface{}{
 			"tag":  "button",
 			"text": map[string]interface{}{"tag": "plain_text", "content": text},
 			"type": typ,
 			// value 携带 token/选择 + 操作详情；飞书回调会原样回传，供点击后重建「原卡内容 + 状态行」。
-			"value": map[string]interface{}{
-				"token": token, "action": choice,
-				"tool": op.Tool, "rule": op.MatchedSelector, "requester": op.Requester, "params": params,
-			},
+			"value": value,
 		}
 	}
 	els := append(confirmBodyElements(op.Tool, op.MatchedSelector, op.Requester, params),
@@ -219,12 +223,12 @@ func buildConfirmCard(token string, op Operation) map[string]interface{} {
 }
 
 // SendConfirmCard 向接收者发送带同意/拒绝按钮的交互卡片，按钮 value 携带 token 与选择。
-func (c *feishuClient) SendConfirmCard(ctx context.Context, receiveIDType, receiveID, token string, op Operation) error {
+func (c *feishuClient) SendConfirmCard(ctx context.Context, receiveIDType, receiveID, token string, op Operation, ns string) error {
 	tat, err := c.tenantToken(ctx)
 	if err != nil {
 		return err
 	}
-	content, err := json.Marshal(buildConfirmCard(token, op))
+	content, err := json.Marshal(buildConfirmCard(token, op, ns))
 	if err != nil {
 		return err
 	}

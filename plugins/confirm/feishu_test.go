@@ -54,7 +54,7 @@ func TestFeishuSendConfirmCard(t *testing.T) {
 	f := newFakeFeishu(t)
 	c := newFeishuClient("app", "sec")
 	c.baseURL = f.srv.URL
-	if err := c.SendConfirmCard(context.Background(), "user_id", "u-9", "tok-123", testOp()); err != nil {
+	if err := c.SendConfirmCard(context.Background(), "user_id", "u-9", "tok-123", testOp(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if f.msgQuery != "user_id" || f.msgBody["receive_id"] != "u-9" || f.msgBody["msg_type"] != "interactive" {
@@ -103,7 +103,7 @@ func TestFeishuCodeNonZero(t *testing.T) {
 	f.msgCode = 99
 	c := newFeishuClient("app", "sec")
 	c.baseURL = f.srv.URL
-	if err := c.SendConfirmCard(context.Background(), "open_id", "x", "t", testOp()); err == nil {
+	if err := c.SendConfirmCard(context.Background(), "open_id", "x", "t", testOp(), ""); err == nil {
 		t.Fatal("expected error")
 	}
 }
@@ -113,7 +113,7 @@ func TestFeishuTenantTokenCached(t *testing.T) {
 	c := newFeishuClient("app", "sec")
 	c.baseURL = f.srv.URL
 	for i := 0; i < 2; i++ {
-		if err := c.SendConfirmCard(context.Background(), "open_id", "x", "t", testOp()); err != nil {
+		if err := c.SendConfirmCard(context.Background(), "open_id", "x", "t", testOp(), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -172,4 +172,38 @@ func flipLast(s string) string {
 		last = '1'
 	}
 	return s[:len(s)-1] + string(last)
+}
+
+func cardButtonValues(t *testing.T, card map[string]interface{}) []map[string]interface{} {
+	t.Helper()
+	var out []map[string]interface{}
+	for _, el := range card["elements"].([]interface{}) {
+		m, ok := el.(map[string]interface{})
+		if !ok || m["tag"] != "action" {
+			continue
+		}
+		for _, a := range m["actions"].([]interface{}) {
+			out = append(out, a.(map[string]interface{})["value"].(map[string]interface{}))
+		}
+	}
+	if len(out) != 2 {
+		t.Fatalf("want 2 buttons, got %d", len(out))
+	}
+	return out
+}
+
+func TestBuildConfirmCard_NsPresent(t *testing.T) {
+	for _, v := range cardButtonValues(t, buildConfirmCard("tok", testOp(), "sre-mcp")) {
+		if v["ns"] != "sre-mcp" || v["token"] != "tok" || v["action"] == nil {
+			t.Fatalf("bad value: %v", v)
+		}
+	}
+}
+
+func TestBuildConfirmCard_NsEmpty(t *testing.T) {
+	for _, v := range cardButtonValues(t, buildConfirmCard("tok", testOp(), "")) {
+		if _, ok := v["ns"]; ok {
+			t.Fatalf("ns key must be absent: %v", v)
+		}
+	}
 }

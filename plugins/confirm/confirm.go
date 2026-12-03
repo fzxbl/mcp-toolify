@@ -136,7 +136,7 @@ func Install(r *runtime.Registry) error {
 		identityType: idType,
 		timeout:      sec.timeout,
 		send: func(ctx context.Context, token string, op Operation) error {
-			return fs.SendConfirmCard(ctx, idType, op.Requester, token, op)
+			return fs.SendConfirmCard(ctx, idType, op.Requester, token, op, sec.ns)
 		},
 	}
 	log := r.Logger()

@@ -47,6 +47,8 @@ type callbackValue struct {
 	Rule      string `json:"rule"`
 	Requester string `json:"requester"`
 	Params    string `json:"params"`
+	// Ns 为发卡 Pod 所属命名空间，仅用于回调路由，本地决策不依赖。
+	Ns string `json:"ns"`
 }
 
 // parse 读取按钮 value，可能是 JSON 对象，也可能是 JSON 编码的字符串。
