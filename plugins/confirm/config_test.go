@@ -113,3 +113,72 @@ func TestMatchConfirm(t *testing.T) {
 		t.Fatalf("miss: %q %v", expr, ok)
 	}
 }
+
+func TestNormalize_NsAndForward_OK(t *testing.T) {
+	s := validSection(t)
+	s.Ns = "sre-mcp"
+	s.Forward = []ForwardRule{
+		{Ns: "vecli", Upstream: "http://127.0.0.1:8888/feishu/callback"},
+		{Ns: "other", Upstream: "https://other.example.com/cb"},
+	}
+	got, err := s.normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ns != "sre-mcp" {
+		t.Fatalf("ns = %q", got.ns)
+	}
+	if got.forwards["vecli"] != "http://127.0.0.1:8888/feishu/callback" || len(got.forwards) != 2 {
+		t.Fatalf("forwards = %v", got.forwards)
+	}
+}
+
+func TestNormalize_ForwardDupNs_Err(t *testing.T) {
+	s := validSection(t)
+	s.Ns = "a"
+	s.Forward = []ForwardRule{
+		{Ns: "b", Upstream: "http://h/x"},
+		{Ns: "b", Upstream: "http://h/y"},
+	}
+	if _, err := s.normalize(); err == nil || !strings.Contains(err.Error(), "重复") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestNormalize_ForwardNsEqualsSelf_Err(t *testing.T) {
+	s := validSection(t)
+	s.Ns = "a"
+	s.Forward = []ForwardRule{{Ns: "a", Upstream: "http://h/x"}}
+	if _, err := s.normalize(); err == nil || !strings.Contains(err.Error(), "自身") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestNormalize_ForwardEmptyNs_Err(t *testing.T) {
+	s := validSection(t)
+	s.Forward = []ForwardRule{{Ns: " ", Upstream: "http://h/x"}}
+	if _, err := s.normalize(); err == nil {
+		t.Fatal("want error")
+	}
+}
+
+func TestNormalize_ForwardBadUpstream_Err(t *testing.T) {
+	for _, up := range []string{"", "ftp://h/x", "http://", "/just/path", "://bad"} {
+		s := validSection(t)
+		s.Ns = "a"
+		s.Forward = []ForwardRule{{Ns: "b", Upstream: up}}
+		if _, err := s.normalize(); err == nil || !strings.Contains(err.Error(), "upstream") {
+			t.Fatalf("upstream %q: err = %v", up, err)
+		}
+	}
+}
+
+func TestNormalize_NsEmpty_LegacyOK(t *testing.T) {
+	got, err := validSection(t).normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ns != "" || len(got.forwards) != 0 {
+		t.Fatalf("ns=%q forwards=%v", got.ns, got.forwards)
+	}
+}

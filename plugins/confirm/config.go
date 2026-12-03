@@ -2,6 +2,7 @@ package confirm
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -30,6 +31,10 @@ type Section struct {
 	IdentityType string `toml:"identity_type"`
 	// Timeout 是等待确认的时长（duration 字符串）；省略取 300s。
 	Timeout string `toml:"timeout"`
+	// Ns 是本实例的命名空间标签，写入卡片回调 value，用于多实例回调路由；省略即旧的单实例行为。
+	Ns string `toml:"ns"`
+	// Forward 是转发表：回调卡片携带的 ns 属于其它服务时，反代到对应 upstream。
+	Forward []ForwardRule `toml:"forward"`
 
 	// 以下由 normalize 填充。
 	selectors     []selector.Selector
@@ -38,6 +43,14 @@ type Section struct {
 	encryptKey    string
 	identityType  string
 	timeout       time.Duration
+	ns            string
+	forwards      map[string]string // ns -> upstream
+}
+
+// ForwardRule 是 [[confirm.forward]] 的一条：ns 对应的回调转发到 upstream。
+type ForwardRule struct {
+	Ns       string `toml:"ns"`
+	Upstream string `toml:"upstream"`
 }
 
 const (
@@ -91,6 +104,29 @@ func (s Section) normalize() (Section, error) {
 	}
 	if s.encryptKey, err = readEnv("card_encrypt_key_env", s.CardEncryptKeyEnv); err != nil {
 		return s, err
+	}
+
+	s.ns = strings.TrimSpace(s.Ns)
+	s.forwards = make(map[string]string, len(s.Forward))
+	for i, r := range s.Forward {
+		ns := strings.TrimSpace(r.Ns)
+		if ns == "" {
+			return s, fmt.Errorf("confirm: forward[%d] ns 为空", i)
+		}
+		if ns == s.ns {
+			return s, fmt.Errorf("confirm: forward[%d] ns %q 与自身 ns 相同，会转发给自己", i, ns)
+		}
+		if _, dup := s.forwards[ns]; dup {
+			return s, fmt.Errorf("confirm: forward ns %q 重复", ns)
+		}
+		u, err := url.Parse(r.Upstream)
+		if err != nil {
+			return s, fmt.Errorf("confirm: forward ns %q 的 upstream %q 无法解析: %w", ns, r.Upstream, err)
+		}
+		if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return s, fmt.Errorf("confirm: forward ns %q 的 upstream %q 非法，须为带主机的 http(s) URL", ns, r.Upstream)
+		}
+		s.forwards[ns] = r.Upstream
 	}
 	return s, nil
 }
