@@ -142,7 +142,7 @@ func tokenExtractor(encryptKey string) func(*http.Request) string {
 // 加密模式：body 为 {"encrypt:...}，带 X-Lark-Signature。流程：验签（有签名则校验，对原始 body）→
 // 解密得明文 → url_verification 回显 challenge → 否则防伪造（既非加密又无签名的 card action 拒绝）→
 // 按 2.0 字段解析放行。验签失败、解密失败、取不到 token/operator 一律不放行；不在此发审计。
-func newCallbackHandler(w *waiters, encryptKey, identityType string) http.Handler {
+func newCallbackHandler(w *waiters, encryptKey, identityType, selfNs string, forwards map[string]string) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(rw, "method not allowed", http.StatusMethodNotAllowed)
@@ -176,6 +176,15 @@ func newCallbackHandler(w *waiters, encryptKey, identityType string) http.Handle
 		if !encrypted && sig == "" {
 			http.Error(rw, "unauthenticated card action", http.StatusBadRequest)
 			return
+		}
+		// 已鉴权的回调若属于其它命名空间，原样反代给对应 upstream（带标记头防环路）。
+		if r.Header.Get(forwardedHeader) == "" {
+			if ns := p.value().Ns; ns != "" && ns != selfNs {
+				if up, ok := forwards[ns]; ok {
+					forwardToUpstream(rw, r, up, raw)
+					return
+				}
+			}
 		}
 		val := p.value()
 		if val.Token == "" || (val.Action != actionApprove && val.Action != actionReject) {

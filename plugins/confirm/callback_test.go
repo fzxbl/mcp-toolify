@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -75,7 +76,7 @@ func TestCallbackEncrypted(t *testing.T) {
 	setup := func() (*waiters, http.Handler, <-chan Decision) {
 		w := newWaiters()
 		ch, _ := w.register("tok", "ou_req")
-		return w, newCallbackHandler(w, testKey, "open_id"), ch
+		return w, newCallbackHandler(w, testKey, "open_id", "", nil), ch
 	}
 	recv := func(ch <-chan Decision) (Decision, bool) {
 		select {
@@ -140,7 +141,7 @@ func TestCallback(t *testing.T) {
 	setup := func(idType string) (*waiters, http.Handler, <-chan Decision) {
 		w := newWaiters()
 		ch, _ := w.register("tok", "ou_req")
-		return w, newCallbackHandler(w, testKey, idType), ch
+		return w, newCallbackHandler(w, testKey, idType, "", nil), ch
 	}
 	recv := func(ch <-chan Decision) (Decision, bool) {
 		select {
@@ -206,7 +207,7 @@ func TestCallback(t *testing.T) {
 	t.Run("user_id extraction", func(t *testing.T) {
 		w := newWaiters()
 		ch, _ := w.register("tok", "u123")
-		h := newCallbackHandler(w, testKey, "user_id")
+		h := newCallbackHandler(w, testKey, "user_id", "", nil)
 		run(h, signedReq(cbBody("approve", "tok", "user_id", "u123"), testKey))
 		d, ok := recv(ch)
 		if !ok || !d.Approved || d.Operator != "u123" {
@@ -239,4 +240,112 @@ func TestCallback(t *testing.T) {
 			t.Fatal("delivered")
 		}
 	})
+}
+
+// nsEvent 产出带 ns 的 schema 2.0 明文事件。
+func nsEvent(ns string) string {
+	return `{"schema":"2.0","header":{"event_type":"card.action.trigger"},"event":{"operator":{"open_id":"u1"},` +
+		`"action":{"value":{"action":"approve","token":"tk-unregistered","ns":"` + ns + `"}}}}`
+}
+
+type upstreamProbe struct {
+	srv  *httptest.Server
+	hits int32
+	body string
+	hdr  http.Header
+	path string
+}
+
+func newUpstream(t *testing.T, resp string) *upstreamProbe {
+	t.Helper()
+	u := &upstreamProbe{}
+	u.srv = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&u.hits, 1)
+		b, _ := io.ReadAll(r.Body)
+		u.body, u.hdr, u.path = string(b), r.Header.Clone(), r.URL.Path
+		_, _ = rw.Write([]byte(resp))
+	}))
+	t.Cleanup(u.srv.Close)
+	return u
+}
+
+func fwdHandler(selfNs string, fw map[string]string) http.Handler {
+	return newCallbackHandler(newWaiters(), testKey, "open_id", selfNs, fw)
+}
+
+func TestCallback_ForwardsMatchingNs(t *testing.T) {
+	up := newUpstream(t, `{"from":"upstream"}`)
+	r := encReq(t, nsEvent("vecli"), testKey)
+	raw, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(strings.NewReader(string(raw)))
+	h := fwdHandler("self", map[string]string{"vecli": up.srv.URL + "/vecli/cb"})
+	rec := run(h, r)
+	if rec.Body.String() != `{"from":"upstream"}` {
+		t.Fatalf("resp=%q", rec.Body.String())
+	}
+	if up.body != string(raw) {
+		t.Fatalf("body mismatch: %q vs %q", up.body, raw)
+	}
+	for _, k := range []string{"X-Lark-Signature", "X-Lark-Request-Timestamp", "X-Lark-Request-Nonce"} {
+		if up.hdr.Get(k) != r.Header.Get(k) || up.hdr.Get(k) == "" {
+			t.Fatalf("header %s: %q vs %q", k, up.hdr.Get(k), r.Header.Get(k))
+		}
+	}
+	if up.hdr.Get("X-Confirm-Forwarded") != "1" {
+		t.Fatal("missing X-Confirm-Forwarded")
+	}
+	if up.path != "/vecli/cb" {
+		t.Fatalf("path=%q", up.path)
+	}
+}
+
+func TestCallback_UpstreamDown_5xx(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	addr := dead.URL
+	dead.Close()
+	rec := run(fwdHandler("self", map[string]string{"vecli": addr}), encReq(t, nsEvent("vecli"), testKey))
+	if rec.Code < 500 {
+		t.Fatalf("code=%d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), addr) {
+		t.Fatalf("leaks upstream: %q", rec.Body.String())
+	}
+}
+
+func TestCallback_LoopGuard_Local(t *testing.T) {
+	up := newUpstream(t, "x")
+	r := encReq(t, nsEvent("vecli"), testKey)
+	r.Header.Set("X-Confirm-Forwarded", "1")
+	rec := run(fwdHandler("self", map[string]string{"vecli": up.srv.URL}), r)
+	if up.hits != 0 {
+		t.Fatal("forwarded despite loop guard")
+	}
+	if !strings.Contains(rec.Body.String(), "expired") && !strings.Contains(rec.Body.String(), "超时") {
+		t.Fatalf("not local expired: %s", rec.Body.String())
+	}
+}
+
+func TestCallback_UrlVerification_NotForwarded(t *testing.T) {
+	up := newUpstream(t, "x")
+	body := `{"type":"url_verification","challenge":"abc"}`
+	rec := run(fwdHandler("self", map[string]string{"vecli": up.srv.URL}), signedReq(body, testKey))
+	if up.hits != 0 || !strings.Contains(rec.Body.String(), `"challenge":"abc"`) {
+		t.Fatalf("hits=%d body=%s", up.hits, rec.Body.String())
+	}
+}
+
+func TestCallback_UnknownNs_Local(t *testing.T) {
+	up := newUpstream(t, "x")
+	rec := run(fwdHandler("self", map[string]string{"vecli": up.srv.URL}), encReq(t, nsEvent("other"), testKey))
+	if up.hits != 0 || rec.Code != 200 {
+		t.Fatalf("hits=%d code=%d", up.hits, rec.Code)
+	}
+}
+
+func TestCallback_SelfNs_Local(t *testing.T) {
+	up := newUpstream(t, "x")
+	rec := run(fwdHandler("vecli", map[string]string{"vecli": up.srv.URL}), encReq(t, nsEvent("vecli"), testKey))
+	if up.hits != 0 || rec.Code != 200 {
+		t.Fatalf("hits=%d code=%d", up.hits, rec.Code)
+	}
 }

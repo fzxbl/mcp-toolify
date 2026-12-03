@@ -1,6 +1,7 @@
 package confirm
 
 import (
+	"github.com/BurntSushi/toml"
 	"strings"
 	"testing"
 	"time"
@@ -180,5 +181,36 @@ func TestNormalize_NsEmpty_LegacyOK(t *testing.T) {
 	}
 	if got.ns != "" || len(got.forwards) != 0 {
 		t.Fatalf("ns=%q forwards=%v", got.ns, got.forwards)
+	}
+}
+
+func TestNormalize_ForwardDecodesFromTOML(t *testing.T) {
+	t.Setenv("CF_SECRET", "s3cret")
+	t.Setenv("CF_KEY", "k3y")
+	src := `[confirm]
+confirm = ["risk=high"]
+app_id = "cli_x"
+app_secret_env = "CF_SECRET"
+card_encrypt_key_env = "CF_KEY"
+ns = "self"
+
+[[confirm.forward]]
+ns = "vecli"
+upstream = "http://ve-cli.svc:8080/confirm/callback"
+`
+	var cfg Config
+	md, err := toml.Decode(src, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range md.Undecoded() {
+		t.Fatalf("undecoded key: %s", k)
+	}
+	sec, err := cfg.Confirm.normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sec.forwards["vecli"]; got != "http://ve-cli.svc:8080/confirm/callback" {
+		t.Fatalf("forwards=%v", sec.forwards)
 	}
 }
