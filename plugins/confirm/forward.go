@@ -7,10 +7,14 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"time"
 )
 
 // forwardedHeader 标记该回调已被转发过一次，接收方据此不再转发，防止环路。
 const forwardedHeader = "X-Confirm-Forwarded"
+
+// forwardResponseHeaderTimeout 限制等待上游响应头的时间，避免已连接但挂起的上游长期占住 handler。
+const forwardResponseHeaderTimeout = 10 * time.Second
 
 // forwardToUpstream 把回调的原始 body 与飞书头原样反代到 upstream（含路径）。
 // 不剥离 X-Lark-* 头：上游需要用它们重新验签、解密。
@@ -21,7 +25,10 @@ func forwardToUpstream(rw http.ResponseWriter, r *http.Request, upstream string,
 		http.Error(rw, "bad gateway", http.StatusBadGateway)
 		return
 	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = forwardResponseHeaderTimeout
 	rp := &httputil.ReverseProxy{
+		Transport:     tr,
 		FlushInterval: -1,
 		Director: func(req *http.Request) {
 			req.URL.Scheme = u.Scheme
