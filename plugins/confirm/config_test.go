@@ -30,8 +30,25 @@ func TestConfigNormalizeOK(t *testing.T) {
 	if got.appSecret != "s3cret" || got.encryptKey != "k3y" {
 		t.Fatalf("secrets: %q %q", got.appSecret, got.encryptKey)
 	}
+	if got.appID != "cli_x" {
+		t.Fatalf("appID: %q", got.appID)
+	}
 	if len(got.selectors) != 2 || len(got.selectorExprs) != 2 {
 		t.Fatalf("selectors: %d %d", len(got.selectors), len(got.selectorExprs))
+	}
+}
+
+func TestConfigAppIDFromEnv(t *testing.T) {
+	t.Setenv("CF_APPID", "cli_env")
+	s := validSection(t)
+	s.AppID = ""
+	s.AppIDEnv = "CF_APPID"
+	got, err := s.normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.appID != "cli_env" {
+		t.Fatalf("appID from env: %q", got.appID)
 	}
 }
 
@@ -53,6 +70,9 @@ func TestConfigNormalizeErrors(t *testing.T) {
 		{"secret env empty name", func(s *Section) { s.AppSecretEnv = "" }, "app_secret_env"},
 		{"key env unset name", func(s *Section) { s.CardEncryptKeyEnv = "CF_NOPE_UNSET" }, "card_encrypt_key_env"},
 		{"key env empty name", func(s *Section) { s.CardEncryptKeyEnv = "" }, "card_encrypt_key_env"},
+		{"app_id and app_id_env both set", func(s *Section) { s.AppIDEnv = "CF_APPID" }, "二选一"},
+		{"app_id and app_id_env both empty", func(s *Section) { s.AppID = ""; s.AppIDEnv = "" }, "至少配置一个"},
+		{"app_id_env unset name", func(s *Section) { s.AppID = ""; s.AppIDEnv = "CF_NOPE_UNSET" }, "app_id_env"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

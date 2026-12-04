@@ -21,8 +21,10 @@ type Config struct {
 type Section struct {
 	// Confirm 是需要人工确认的工具标签选择器列表（任一命中即拦截）；不得为空。
 	Confirm []string `toml:"confirm"`
-	// AppID 是飞书应用 ID。
+	// AppID 是飞书应用 ID（字面量）。与 AppIDEnv 二选一。
 	AppID string `toml:"app_id"`
+	// AppIDEnv 是存放飞书应用 ID 的环境变量名；与 AppID 二选一，适合不把 app_id 写进配置文件。
+	AppIDEnv string `toml:"app_id_env"`
 	// AppSecretEnv 是存放 app secret 的环境变量名（密钥不进配置文件）。
 	AppSecretEnv string `toml:"app_secret_env"`
 	// CardEncryptKeyEnv 是存放卡片回调加密 key 的环境变量名。
@@ -39,6 +41,7 @@ type Section struct {
 	// 以下由 normalize 填充。
 	selectors     []selector.Selector
 	selectorExprs []string
+	appID         string
 	appSecret     string
 	encryptKey    string
 	identityType  string
@@ -99,6 +102,18 @@ func (s Section) normalize() (Section, error) {
 	}
 
 	var err error
+	switch appID := strings.TrimSpace(s.AppID); {
+	case appID != "" && s.AppIDEnv != "":
+		return s, fmt.Errorf("confirm: app_id 与 app_id_env 只能二选一")
+	case s.AppIDEnv != "":
+		if s.appID, err = readEnv("app_id_env", s.AppIDEnv); err != nil {
+			return s, err
+		}
+	case appID != "":
+		s.appID = appID
+	default:
+		return s, fmt.Errorf("confirm: app_id 或 app_id_env 至少配置一个")
+	}
 	if s.appSecret, err = readEnv("app_secret_env", s.AppSecretEnv); err != nil {
 		return s, err
 	}

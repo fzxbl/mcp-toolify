@@ -129,7 +129,7 @@ func Install(r *runtime.Registry) error {
 		return fmt.Errorf("[confirm] 配置无效: %w", err)
 	}
 	w := newWaiters()
-	fs := newFeishuClient(sec.AppID, sec.appSecret)
+	fs := newFeishuClient(sec.appID, sec.appSecret)
 	idType := sec.identityType
 	confirmer := &feishuConfirmer{
 		w:            w,
