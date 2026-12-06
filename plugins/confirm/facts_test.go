@@ -50,6 +50,16 @@ func TestProjectorPanicBecomesError(t *testing.T) {
 	}
 }
 
+func TestProjectorNilMapBecomesError(t *testing.T) {
+	ResetProjectorsForTest()
+	t.Cleanup(ResetProjectorsForTest)
+	RegisterProjector("x.del", func(json.RawMessage) map[string]string { return nil })
+	_, err := facts(callWith("x.del", nil))
+	if err == nil || !strings.Contains(err.Error(), "nil") {
+		t.Fatalf("want nil-map error, got %v", err)
+	}
+}
+
 func TestDenyRuleShortCircuitsWithoutCard(t *testing.T) {
 	s := validSection(t)
 	s.Confirm = []string{"risk=high"}
@@ -155,6 +165,63 @@ func TestProjectorPanicOnErrorConfirmStillCards(t *testing.T) {
 	}
 	if len(evs) != 1 || !strings.HasPrefix(evs[0].Reason, "判定失败: ") || evs[0].EnforcedBy != "on_error" {
 		t.Fatalf("events %+v", evs)
+	}
+}
+
+func TestProjectorNilMapOnErrorDeny(t *testing.T) {
+	ResetProjectorsForTest()
+	t.Cleanup(ResetProjectorsForTest)
+	RegisterProjector("x.del", func(json.RawMessage) map[string]string { return nil })
+	s := validSection(t)
+	s.OnError = string(ActionDeny)
+	sec, err := s.normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeConfirmer{}
+	res, _, next, evs := runMWWith(t, sec, f, callWith("x.del", map[string]string{"risk": "high"}), nil)
+	if f.calls != 0 || next != 0 {
+		t.Fatalf("confirm=%d next=%d", f.calls, next)
+	}
+	if res == nil || !res.Tool.IsError || len(evs) != 1 || evs[0].EnforcedBy != "on_error" {
+		t.Fatalf("res=%+v events=%+v", res, evs)
+	}
+}
+
+func TestProjectorNilMapOnErrorConfirmStillCards(t *testing.T) {
+	ResetProjectorsForTest()
+	t.Cleanup(ResetProjectorsForTest)
+	RegisterProjector("x.del", func(json.RawMessage) map[string]string { return nil })
+	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	_, _, next, evs := runMWWith(t, mwSection(t), f, hot("ou_req"), nil)
+	if next != 1 || f.calls != 1 {
+		t.Fatalf("next=%d confirm=%d", next, f.calls)
+	}
+	if !strings.HasPrefix(f.op.Reason, "判定失败: ") || f.op.Rule != "" {
+		t.Fatalf("op %+v", f.op)
+	}
+	if len(evs) != 1 || !strings.HasPrefix(evs[0].Reason, "判定失败: ") || evs[0].EnforcedBy != "on_error" {
+		t.Fatalf("events %+v", evs)
+	}
+}
+
+func TestDenyRuleWinsOverConfirmShorthand(t *testing.T) {
+	s := validSection(t)
+	s.Confirm = []string{"capability=write"}
+	s.Rule = []Rule{{Action: ActionDeny, When: "k8s.whitelisted=false", Reason: "白名单外"}}
+	sec, err := s.normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	call := callWith("x.del", map[string]string{"capability": "write", "k8s.whitelisted": "false"})
+	res, _, next, evs := runMWWith(t, sec, f, call, nil)
+	if f.calls != 0 || next != 0 {
+		t.Fatalf("confirm=%d next=%d", f.calls, next)
+	}
+	if res == nil || !res.Tool.IsError || len(evs) != 1 || evs[0].Decision != "denied" ||
+		evs[0].Rule != "k8s.whitelisted=false" {
+		t.Fatalf("res=%+v events=%+v", res, evs)
 	}
 }
 

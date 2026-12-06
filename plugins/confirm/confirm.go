@@ -143,15 +143,15 @@ func middleware(sec Section, c Confirmer, emit func(confirmEvent)) runtime.Middl
 				if ev.Decision == "" || ev.Decision == "approved" {
 					ev.Decision = "rejected"
 				}
-				reason := "人工确认被拒绝"
+				denyMsg := "人工确认被拒绝"
 				switch {
 				case ev.Decision == "timeout":
-					reason = "人工确认超时未处理"
+					denyMsg = "人工确认超时未处理"
 				case err != nil:
-					reason = "人工确认失败: " + err.Error()
+					denyMsg = "人工确认失败: " + err.Error()
 				}
 				emit(ev)
-				return runtime.DenyResult(call, Name, reason), nil
+				return runtime.DenyResult(call, Name, denyMsg), nil
 			}
 			res, nerr := next(ctx, call)
 			ev.Executed = true

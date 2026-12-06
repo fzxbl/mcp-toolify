@@ -248,6 +248,7 @@ func readEnv(field, name string) (string, error) {
 }
 
 // matchConfirm 按登记顺序返回首个命中 labels 的 selector 原文。
+// 仅供历史用例，新代码用 matchRules（含显式规则与简写）。
 func matchConfirm(s Section, labels map[string]string) (string, bool) {
 	for i, sel := range s.selectors {
 		if sel.Match(labels) {

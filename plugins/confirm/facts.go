@@ -27,6 +27,10 @@ func facts(call *runtime.Call) (map[string]string, error) {
 	if err != nil {
 		return labels, err
 	}
+	// nil map 与「投影成功但无事实」等价，按判定失败走 on_error，避免依赖投影键的规则静默放行。
+	if projected == nil {
+		return labels, fmt.Errorf("工具 %s 的投影器返回 nil 事实", call.Tool)
+	}
 	for k, v := range projected {
 		labels[k] = v
 	}
