@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"text/template"
 )
 
 // cardHasTag 递归查卡片结构里是否出现某个 tag（用于断言结果卡没有按钮）。
@@ -42,9 +43,9 @@ func TestBuildDecidedCard(t *testing.T) {
 		t.Run(c.kind, func(t *testing.T) {
 			card := buildDecidedCard(c.kind, v)
 			s := string(mustMarshal(t, card))
-			// 标题是「操作确认」（不是「高危操作确认」）
-			if !strings.Contains(s, "操作确认") || strings.Contains(s, "高危操作确认") {
-				t.Fatalf("标题应为「操作确认」: %s", s)
+			// 标题退回「工具 / 命中规则」，不是空标题也不是「高危操作确认」。
+			if !strings.Contains(s, "siflow.pod_open / capability=write") || strings.Contains(s, "高危操作确认") {
+				t.Fatalf("标题应为工具/命中规则: %s", s)
 			}
 			if !strings.Contains(s, `"template":"`+c.wantTemplate+`"`) {
 				t.Fatalf("want template %q: %s", c.wantTemplate, s)
@@ -85,10 +86,42 @@ func TestCardTitleUsesRenderedTitle(t *testing.T) {
 	if got := cardTitle(Operation{Title: "[PROD] 删除 pods/foo"}); got != "[PROD] 删除 pods/foo" {
 		t.Fatalf("got %q", got)
 	}
-	// 渲染失败为空的标题必须回落默认标题，不能出现空标题栏。
-	if got := cardTitle(Operation{}); got != confirmCardTitle {
+	// 渲染失败为空 → 退回「工具名 / 命中规则原文」，两者都 trim，空的部分跳过。
+	op := Operation{Tool: "ecs_delete", Rule: "ecs_*"}
+	if got := cardTitle(op); got != "ecs_delete / ecs_*" {
 		t.Fatalf("fallback got %q", got)
 	}
+	// 纯空白标题视同空串，走同一退回。
+	op.Title = "   "
+	if got := cardTitle(op); got != "ecs_delete / ecs_*" {
+		t.Fatalf("blank title fallback got %q", got)
+	}
+	if got := cardTitle(Operation{Rule: " ecs_* "}); got != "ecs_*" {
+		t.Fatalf("rule-only fallback got %q", got)
+	}
+	// Tool/Rule 也没有才退常量。
+	if got := cardTitle(Operation{}); got != confirmCardTitle {
+		t.Fatalf("constant fallback got %q", got)
+	}
+}
+
+// TestConfirmCardTemplateFailureFallsBack 覆盖运行期渲染失败：title 模板取不到 label，
+// renderTitle 返回空串，发卡不阻断且标题退回「工具 / 规则」。
+func TestConfirmCardTemplateFailureFallsBack(t *testing.T) {
+	r := compiledRule{title: template.Must(template.New("").Parse(`{{index . "k8s.level" 99}}`))}
+	op := testOp()
+	op.Rule = "ecs_*"
+	op.Title = r.renderTitle(map[string]string{"k8s.level": "write"})
+	if op.Title != "" {
+		t.Fatalf("want render failure, got %q", op.Title)
+	}
+	card := buildConfirmCard("tok", op, "")
+	header, _ := card["header"].(map[string]interface{})
+	title, _ := header["title"].(map[string]interface{})
+	if got := title["content"]; got != "ecs_delete / ecs_*" {
+		t.Fatalf("fallback title = %v", got)
+	}
+	cardButtonValues(t, card) // 两个按钮仍在，发卡未被阻断
 }
 
 func TestBodyCarriesReason(t *testing.T) {
@@ -96,36 +129,59 @@ func TestBodyCarriesReason(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(els), "写操作") {
 		t.Fatal("reason missing")
 	}
-	// 理由为空时不留空行。
-	noReason := fmt.Sprint(confirmBodyElements("t", "r", "ou_x", `{}`, ""))
-	if strings.Contains(noReason, "理由") {
-		t.Fatalf("empty reason should be omitted: %s", noReason)
+	// 理由为空（含纯空白）时不留空行。
+	for _, reason := range []string{"", "  "} {
+		noReason := fmt.Sprint(confirmBodyElements("t", "r", "ou_x", `{}`, reason))
+		if strings.Contains(noReason, "理由") {
+			t.Fatalf("empty reason should be omitted: %s", noReason)
+		}
 	}
 }
 
 func TestConfirmCardCarriesTitleAndReason(t *testing.T) {
 	op := testOp()
-	op.Rule, op.Reason, op.Title = "[PROD] 删除 pods/foo", "写操作", "[PROD] 删除 pods/foo"
+	op.MatchedSelector, op.Reason, op.Title = "k8s.level=write", "写操作", "[PROD] 删除 pods/foo"
 	card := buildConfirmCard("tok", op, "")
 	s := string(mustMarshal(t, card))
 	if !strings.Contains(s, "[PROD] 删除 pods/foo") {
 		t.Fatalf("title missing: %s", s)
 	}
 	for _, v := range cardButtonValues(t, card) {
-		// 按钮 value 必须带 reason/title，点击后重建结果卡才不会丢上下文。
-		if v["reason"] != "写操作" || v["title"] != "[PROD] 删除 pods/foo" {
+		// 按钮 value 必须带 rule/reason/title，点击后重建结果卡才不会丢上下文；rule 与 title 各归各。
+		if v["rule"] != "k8s.level=write" || v["reason"] != "写操作" || v["title"] != "[PROD] 删除 pods/foo" {
 			t.Fatalf("bad value: %v", v)
 		}
 	}
 }
 
+func TestConfirmCardValueTrimmedAndTruncated(t *testing.T) {
+	op := testOp()
+	op.Title = "  " + strings.Repeat("标", 200) + "  " // 600+ 字节
+	op.Reason = "  写操作  "
+	for _, v := range cardButtonValues(t, buildConfirmCard("tok", op, "")) {
+		title := v["title"].(string)
+		if title != strings.TrimSpace(title) || len(title) > confirmTitleMax+len("…") {
+			t.Fatalf("title not clipped: %d %q", len(title), title)
+		}
+		if v["reason"] != "写操作" {
+			t.Fatalf("reason not trimmed: %v", v["reason"])
+		}
+	}
+}
+
 func TestConfirmCardFallsBackTitle(t *testing.T) {
-	// 渲染失败返回空串：标题回落默认值，发卡不受影响。
-	card := buildConfirmCard("tok", testOp(), "")
+	// 渲染失败返回空串：标题退回工具 + 命中规则，发卡不受影响。
+	op := testOp()
+	op.Rule = "ecs_*"
+	card := buildConfirmCard("tok", op, "")
 	header, _ := card["header"].(map[string]interface{})
 	title, _ := header["title"].(map[string]interface{})
-	if title["content"] != confirmCardTitle {
-		t.Fatalf("header = %v", header)
+	content, _ := title["content"].(string)
+	if !strings.Contains(content, op.Tool) || !strings.Contains(content, op.Rule) {
+		t.Fatalf("fallback title lost tool/rule: %v", content)
+	}
+	if content == confirmCardTitle {
+		t.Fatalf("should not use bare constant when tool/rule present")
 	}
 }
 
@@ -135,10 +191,19 @@ func TestDecidedCardKeepsTitleAndReason(t *testing.T) {
 	if !strings.Contains(s, "删除 pods/foo") || !strings.Contains(s, "写操作") {
 		t.Fatalf("decided card lost context: %s", s)
 	}
-	// Title 缺失时结果卡同样回落默认标题。
-	fallback := string(mustMarshal(t, buildDecidedCard("approved", callbackValue{Tool: "t"})))
-	if !strings.Contains(fallback, confirmCardTitle) {
-		t.Fatalf("decided card should fall back title: %s", fallback)
+	// 只带回理由时正文也要渲染，不能丢。
+	onlyReason := string(mustMarshal(t, buildDecidedCard("approved", callbackValue{Reason: "写操作"})))
+	if !strings.Contains(onlyReason, "写操作") {
+		t.Fatalf("decided card dropped reason-only body: %s", onlyReason)
+	}
+	// Title 缺失时结果卡同样退回工具/规则；都没有才用常量。
+	fallback := string(mustMarshal(t, buildDecidedCard("approved", callbackValue{Tool: "t", Rule: "r"})))
+	if !strings.Contains(fallback, "t / r") {
+		t.Fatalf("decided card should fall back tool/rule: %s", fallback)
+	}
+	bare := string(mustMarshal(t, buildDecidedCard("approved", callbackValue{})))
+	if !strings.Contains(bare, confirmCardTitle) {
+		t.Fatalf("decided card should fall back constant: %s", bare)
 	}
 }
 
