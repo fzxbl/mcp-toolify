@@ -5,9 +5,20 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"text/template"
 	"time"
 
 	"github.com/fzxbl/mcp-toolify/selector"
+)
+
+// Action 是规则命中后的处置动作。
+type Action string
+
+const (
+	// ActionDeny 直接拒绝，不发卡、不等人。
+	ActionDeny Action = "deny"
+	// ActionConfirm 发卡等待人工确认（默认动作）。
+	ActionConfirm Action = "confirm"
 )
 
 // Config 对应配置文件的 [confirm] 段。
@@ -19,8 +30,13 @@ type Config struct {
 
 // Section 是 [confirm] 段的字段集。所有错误配置都在 normalize 里失败启动，不静默取默认。
 type Section struct {
-	// Confirm 是需要人工确认的工具标签选择器列表（任一命中即拦截）；不得为空。
+	// Confirm 是需要人工确认的工具标签选择器简写列表；按序排在显式 rule 之后。
+	// 与 Rule 至少配置一个；两者皆空即不拦任何工具。
 	Confirm []string `toml:"confirm"`
+	// Rule 是有序规则表：按序匹配，首个命中决定处置，排在所有 confirm 简写之前。
+	Rule []Rule `toml:"rule"`
+	// OnError 是选择器求值出错时的兜底动作：confirm（默认）| deny。
+	OnError string `toml:"on_error"`
 	// AppID 是飞书应用 ID（字面量）。与 AppIDEnv 二选一。
 	AppID string `toml:"app_id"`
 	// AppIDEnv 是存放飞书应用 ID 的环境变量名；与 AppID 二选一，适合不把 app_id 写进配置文件。
@@ -39,6 +55,8 @@ type Section struct {
 	Forward []ForwardRule `toml:"forward"`
 
 	// 以下由 normalize 填充。
+	rules         []compiledRule
+	onError       Action
 	selectors     []selector.Selector
 	selectorExprs []string
 	appID         string
@@ -48,6 +66,27 @@ type Section struct {
 	timeout       time.Duration
 	ns            string
 	forwards      map[string]string // ns -> upstream
+}
+
+// Rule 是 [[confirm.rule]] 的一条：匹配 When 的调用按 Action 处置。
+type Rule struct {
+	// Action 是命中的处置动作：deny | confirm。
+	Action Action `toml:"action"`
+	// When 是 k8s label selector 表达式，语法见 selector 包。
+	When string `toml:"when"`
+	// Reason 是命中原因，必填；deny 时回给调用方，confirm 时展示在卡片上。
+	Reason string `toml:"reason"`
+	// Title 是可选的卡片标题模板，data 为调用 labels；为空取默认标题。
+	Title string `toml:"title"`
+}
+
+// compiledRule 是 normalize 后的规则：动作已校验、when 已解析、title 已编译。
+type compiledRule struct {
+	action Action
+	sel    selector.Selector
+	raw    string // 规则原始表达式，写审计事件用
+	reason string
+	title  *template.Template // 未配置标题时为 nil
 }
 
 // ForwardRule 是 [[confirm.forward]] 的一条：ns 对应的回调转发到 upstream。
@@ -62,9 +101,53 @@ const (
 )
 
 func (s Section) normalize() (Section, error) {
-	if len(s.Confirm) == 0 {
-		return s, fmt.Errorf("confirm: [confirm] confirm 选择器列表为空，装了插件却不拦任何工具")
+	if len(s.Confirm) == 0 && len(s.Rule) == 0 {
+		return s, fmt.Errorf("confirm: [confirm] confirm 与 rule 规则皆为空，装了插件却不拦任何工具")
 	}
+
+	switch s.OnError {
+	case "":
+		s.onError = ActionConfirm
+	case string(ActionConfirm):
+		s.onError = ActionConfirm
+	case string(ActionDeny):
+		s.onError = ActionDeny
+	default:
+		return s, fmt.Errorf("confirm: on_error %q 非法，须为 confirm/deny", s.OnError)
+	}
+
+	// 显式规则先入表，confirm 简写后入；首个命中优先，故显式规则优先于简写。
+	s.rules = make([]compiledRule, 0, len(s.Rule)+len(s.Confirm))
+	for i, r := range s.Rule {
+		var action Action
+		switch Action(strings.TrimSpace(string(r.Action))) {
+		case ActionDeny:
+			action = ActionDeny
+		case ActionConfirm:
+			action = ActionConfirm
+		default:
+			return s, fmt.Errorf("confirm: rule[%d] action %q 非法，须为 confirm/deny", i, r.Action)
+		}
+		when := strings.TrimSpace(r.When)
+		sel, err := selector.Parse(when)
+		if err != nil {
+			return s, fmt.Errorf("confirm: rule[%d] when %q 语法错误: %w", i, r.When, err)
+		}
+		reason := strings.TrimSpace(r.Reason)
+		if reason == "" {
+			return s, fmt.Errorf("confirm: rule[%d] reason 为空，命中后无法向操作人说明原因", i)
+		}
+		cr := compiledRule{action: action, sel: sel, raw: when, reason: reason}
+		if title := strings.TrimSpace(r.Title); title != "" {
+			tmpl, err := template.New("").Parse(title)
+			if err != nil {
+				return s, fmt.Errorf("confirm: rule[%d] title 编译失败: %w", i, err)
+			}
+			cr.title = tmpl
+		}
+		s.rules = append(s.rules, cr)
+	}
+
 	s.selectors = make([]selector.Selector, 0, len(s.Confirm))
 	s.selectorExprs = make([]string, 0, len(s.Confirm))
 	for _, expr := range s.Confirm {
@@ -77,6 +160,8 @@ func (s Section) normalize() (Section, error) {
 		}
 		s.selectors = append(s.selectors, sel)
 		s.selectorExprs = append(s.selectorExprs, expr)
+		// 简写固定为 confirm，原因由表达式生成，无标题。
+		s.rules = append(s.rules, compiledRule{action: ActionConfirm, sel: sel, raw: expr, reason: "命中规则 " + expr})
 	}
 
 	switch s.IdentityType {
@@ -165,4 +250,26 @@ func matchConfirm(s Section, labels map[string]string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// matchRules 按表序返回首个命中 labels 的规则；命中不到返回 nil。
+func (s Section) matchRules(labels map[string]string) (*compiledRule, bool) {
+	for i := range s.rules {
+		if s.rules[i].sel.Match(labels) {
+			return &s.rules[i], true
+		}
+	}
+	return nil, false
+}
+
+// renderTitle 以 labels 为模板 data 渲染卡片标题；无标题或渲染失败返回空串，由调用方回落默认标题。
+func (r compiledRule) renderTitle(labels map[string]string) string {
+	if r.title == nil {
+		return ""
+	}
+	var b strings.Builder
+	if err := r.title.Execute(&b, labels); err != nil {
+		return ""
+	}
+	return b.String()
 }
