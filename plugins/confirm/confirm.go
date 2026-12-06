@@ -151,8 +151,24 @@ func Install(r *runtime.Registry) error {
 	r.RoutePublic(routePattern, newCallbackHandler(w, sec.encryptKey, idType, sec.ns, sec.forwards))
 	runtime.RegisterOwnerRoutedRoute(routePattern, tokenExtractor(sec.encryptKey))
 	r.Use(middleware(sec, confirmer, emit))
+	// build 期才校验：Install 时宿主还没注册工具，此刻查 LookupTool 全是假阴性。
+	r.OnBuild(func() error {
+		for _, name := range projectorNames() {
+			if _, ok := runtime.LookupTool(name); !ok {
+				return fmt.Errorf("%w: %s", ErrDanglingProjector, name)
+			}
+		}
+		log.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
+			"[mcp] confirm: rules=%d on_error=%s projectors=%d",
+			len(sec.rules), sec.onError, len(projectorNames())))
+		return nil
+	})
+	projectors := ""
+	if n := len(projectorNames()); n > 0 {
+		projectors = fmt.Sprintf(" projectors=%d", n)
+	}
 	log.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
-		"[mcp] confirm: selectors=%d timeout=%s identity_type=%s 身份为空将一律拒绝",
-		len(sec.selectors), sec.timeout, idType))
+		"[mcp] confirm: selectors=%d timeout=%s identity_type=%s%s 身份为空将一律拒绝",
+		len(sec.selectors), sec.timeout, idType, projectors))
 	return nil
 }
