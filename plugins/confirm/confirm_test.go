@@ -12,12 +12,14 @@ import (
 
 type fakeConfirmer struct {
 	calls int
+	op    Operation
 	d     Decision
 	err   error
 }
 
 func (f *fakeConfirmer) Confirm(ctx context.Context, op Operation) (Decision, error) {
 	f.calls++
+	f.op = op
 	return f.d, f.err
 }
 
@@ -36,13 +38,23 @@ func validSectionNormalized(t *testing.T) Section {
 
 func runMW(t *testing.T, c Confirmer, call *runtime.Call, nextErr error) (res *runtime.Result, err error, nextCalls int, evs []confirmEvent) {
 	t.Helper()
-	mw := middleware(mwSection(t), c, func(e confirmEvent) { evs = append(evs, e) })
+	return runMWWith(t, mwSection(t), c, call, nextErr)
+}
+
+func runMWWith(t *testing.T, sec Section, c Confirmer, call *runtime.Call, nextErr error) (res *runtime.Result, err error, nextCalls int, evs []confirmEvent) {
+	t.Helper()
+	mw := middleware(sec, c, func(e confirmEvent) { evs = append(evs, e) })
 	h := mw(func(ctx context.Context, c *runtime.Call) (*runtime.Result, error) {
 		nextCalls++
 		return runtime.TextResult("ok"), nextErr
 	})
 	res, err = h(context.Background(), call)
 	return
+}
+
+// callWith 造一个 tools/call 调用，入参固定为 {}。
+func callWith(tool string, labels map[string]string) *runtime.Call {
+	return &runtime.Call{Method: "tools/call", Tool: tool, Labels: labels, Args: []byte(`{}`)}
 }
 
 func hot(subject string) *runtime.Call {

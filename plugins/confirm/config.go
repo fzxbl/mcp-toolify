@@ -87,6 +87,8 @@ type compiledRule struct {
 	raw    string // 规则原始表达式，写审计事件用
 	reason string
 	title  *template.Template // 未配置标题时为 nil
+	// origin 是规则来源描述，写审计事件用：显式规则为 rule[序号]，简写为 selector 原文。
+	origin string
 }
 
 // ForwardRule 是 [[confirm.forward]] 的一条：ns 对应的回调转发到 upstream。
@@ -140,7 +142,7 @@ func (s Section) normalize() (Section, error) {
 		if reason == "" {
 			return s, fmt.Errorf("confirm: rule[%d] when %q reason 为空，命中后无法向操作人说明原因", n, when)
 		}
-		cr := compiledRule{action: action, sel: sel, raw: when, reason: reason}
+		cr := compiledRule{action: action, sel: sel, raw: when, reason: reason, origin: fmt.Sprintf("rule[%d]", n)}
 		if title := strings.TrimSpace(r.Title); title != "" {
 			tmpl, err := template.New("").Parse(title)
 			if err != nil {
@@ -164,7 +166,7 @@ func (s Section) normalize() (Section, error) {
 		s.selectors = append(s.selectors, sel)
 		s.selectorExprs = append(s.selectorExprs, expr)
 		// 简写固定为 confirm，原因由表达式生成，无标题。
-		s.rules = append(s.rules, compiledRule{action: ActionConfirm, sel: sel, raw: expr, reason: "命中规则 " + expr})
+		s.rules = append(s.rules, compiledRule{action: ActionConfirm, sel: sel, raw: expr, reason: "命中规则 " + expr, origin: fmt.Sprintf("selector %q", expr)})
 	}
 
 	switch s.IdentityType {
