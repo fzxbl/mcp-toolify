@@ -238,16 +238,16 @@ upstream = "http://ve-cli.svc:8080/confirm/callback"
 func TestRuleNormalizeRejectsBadAction(t *testing.T) {
 	s := validSection(t)
 	s.Rule = []Rule{{Action: "block", When: "k8s.level=write", Reason: "x"}}
-	if _, err := s.normalize(); err == nil || !strings.Contains(err.Error(), "action") {
-		t.Fatalf("want action error, got %v", err)
+	if _, err := s.normalize(); err == nil || !strings.Contains(err.Error(), "rule[1]") || !strings.Contains(err.Error(), "k8s.level=write") || !strings.Contains(err.Error(), "action") {
+		t.Fatalf("want rule[1] with-when action error, got %v", err)
 	}
 }
 
 func TestRuleNormalizeRequiresReason(t *testing.T) {
 	s := validSection(t)
 	s.Rule = []Rule{{Action: ActionDeny, When: "k8s.whitelisted=false"}}
-	if _, err := s.normalize(); err == nil || !strings.Contains(err.Error(), "reason") {
-		t.Fatalf("want reason error, got %v", err)
+	if _, err := s.normalize(); err == nil || !strings.Contains(err.Error(), "rule[1]") || !strings.Contains(err.Error(), "reason") {
+		t.Fatalf("want rule[1] reason error, got %v", err)
 	}
 }
 
@@ -265,9 +265,14 @@ func TestOnErrorDefaultsToConfirmAndRejectsUnknown(t *testing.T) {
 	if err != nil || got.onError != ActionConfirm {
 		t.Fatalf("default on_error = %q, %v", got.onError, err)
 	}
-	s.OnError = "explode"
+	s.OnError = " explode "
 	if _, err := s.normalize(); err == nil {
 		t.Fatal("want on_error error")
+	}
+	s.OnError = " deny "
+	got, err = s.normalize()
+	if err != nil || got.onError != ActionDeny {
+		t.Fatalf("padded deny: %q %v", got.onError, err)
 	}
 }
 
@@ -323,8 +328,8 @@ func TestMatchRulesFirstHitWins(t *testing.T) {
 func TestRuleTitleCompileFails(t *testing.T) {
 	s := validSection(t)
 	s.Rule = []Rule{{Action: ActionConfirm, When: "risk=high", Reason: "x", Title: "{{.broken"}}
-	if _, err := s.normalize(); err == nil || !strings.Contains(err.Error(), "title") {
-		t.Fatalf("want title error, got %v", err)
+	if _, err := s.normalize(); err == nil || !strings.Contains(err.Error(), "rule[1]") || !strings.Contains(err.Error(), "title") {
+		t.Fatalf("want rule[1] title error, got %v", err)
 	}
 }
 
@@ -357,5 +362,23 @@ title = "拒绝 {{.tool}}"
 	}
 	if sec.onError != ActionDeny || len(sec.rules) != 1 || sec.rules[0].reason != "白名单外" || sec.rules[0].title == nil {
 		t.Fatalf("decoded: onError=%q rules=%+v", sec.onError, sec.rules)
+	}
+}
+
+// when 为空是有意的 catch-all：匹配任意 labels，用于兜底规则。
+func TestRuleEmptyWhenIsCatchAll(t *testing.T) {
+	s := validSection(t)
+	s.Confirm = nil
+	s.Rule = []Rule{{Action: ActionDeny, When: " ", Reason: "兜底"}}
+	got, err := s.normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, ok := got.matchRules(map[string]string{"anything": "x"})
+	if !ok || r.action != ActionDeny {
+		t.Fatalf("empty when must match any labels, got %+v %v", r, ok)
+	}
+	if _, ok := got.matchRules(nil); !ok {
+		t.Fatal("empty when must match nil labels")
 	}
 }

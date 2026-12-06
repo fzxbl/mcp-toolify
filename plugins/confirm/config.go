@@ -105,7 +105,7 @@ func (s Section) normalize() (Section, error) {
 		return s, fmt.Errorf("confirm: [confirm] confirm 与 rule 规则皆为空，装了插件却不拦任何工具")
 	}
 
-	switch s.OnError {
+	switch strings.TrimSpace(s.OnError) {
 	case "":
 		s.onError = ActionConfirm
 	case string(ActionConfirm):
@@ -119,6 +119,9 @@ func (s Section) normalize() (Section, error) {
 	// 显式规则先入表，confirm 简写后入；首个命中优先，故显式规则优先于简写。
 	s.rules = make([]compiledRule, 0, len(s.Rule)+len(s.Confirm))
 	for i, r := range s.Rule {
+		// 序号对外按 1 基，对应配置里第几条 [[confirm.rule]]。
+		n := i + 1
+		when := strings.TrimSpace(r.When)
 		var action Action
 		switch Action(strings.TrimSpace(string(r.Action))) {
 		case ActionDeny:
@@ -126,22 +129,22 @@ func (s Section) normalize() (Section, error) {
 		case ActionConfirm:
 			action = ActionConfirm
 		default:
-			return s, fmt.Errorf("confirm: rule[%d] action %q 非法，须为 confirm/deny", i, r.Action)
+			return s, fmt.Errorf("confirm: rule[%d] when %q action %q 非法，须为 confirm/deny", n, when, r.Action)
 		}
-		when := strings.TrimSpace(r.When)
+		// when 为空是有意的 catch-all：selector.Parse("") 按 k8s 语义匹配一切，用作兜底规则。
 		sel, err := selector.Parse(when)
 		if err != nil {
-			return s, fmt.Errorf("confirm: rule[%d] when %q 语法错误: %w", i, r.When, err)
+			return s, fmt.Errorf("confirm: rule[%d] when %q 语法错误: %w", n, when, err)
 		}
 		reason := strings.TrimSpace(r.Reason)
 		if reason == "" {
-			return s, fmt.Errorf("confirm: rule[%d] reason 为空，命中后无法向操作人说明原因", i)
+			return s, fmt.Errorf("confirm: rule[%d] when %q reason 为空，命中后无法向操作人说明原因", n, when)
 		}
 		cr := compiledRule{action: action, sel: sel, raw: when, reason: reason}
 		if title := strings.TrimSpace(r.Title); title != "" {
 			tmpl, err := template.New("").Parse(title)
 			if err != nil {
-				return s, fmt.Errorf("confirm: rule[%d] title 编译失败: %w", i, err)
+				return s, fmt.Errorf("confirm: rule[%d] when %q title 编译失败: %w", n, when, err)
 			}
 			cr.title = tmpl
 		}
