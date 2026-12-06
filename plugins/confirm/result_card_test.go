@@ -2,6 +2,7 @@ package confirm
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -78,6 +79,67 @@ func mustMarshal(t *testing.T, v interface{}) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func TestCardTitleUsesRenderedTitle(t *testing.T) {
+	if got := cardTitle(Operation{Title: "[PROD] 删除 pods/foo"}); got != "[PROD] 删除 pods/foo" {
+		t.Fatalf("got %q", got)
+	}
+	// 渲染失败为空的标题必须回落默认标题，不能出现空标题栏。
+	if got := cardTitle(Operation{}); got != confirmCardTitle {
+		t.Fatalf("fallback got %q", got)
+	}
+}
+
+func TestBodyCarriesReason(t *testing.T) {
+	els := confirmBodyElements("k8s.kubectl", "k8s.level=write", "ou_x", `{}`, "写操作")
+	if !strings.Contains(fmt.Sprint(els), "写操作") {
+		t.Fatal("reason missing")
+	}
+	// 理由为空时不留空行。
+	noReason := fmt.Sprint(confirmBodyElements("t", "r", "ou_x", `{}`, ""))
+	if strings.Contains(noReason, "理由") {
+		t.Fatalf("empty reason should be omitted: %s", noReason)
+	}
+}
+
+func TestConfirmCardCarriesTitleAndReason(t *testing.T) {
+	op := testOp()
+	op.Rule, op.Reason, op.Title = "[PROD] 删除 pods/foo", "写操作", "[PROD] 删除 pods/foo"
+	card := buildConfirmCard("tok", op, "")
+	s := string(mustMarshal(t, card))
+	if !strings.Contains(s, "[PROD] 删除 pods/foo") {
+		t.Fatalf("title missing: %s", s)
+	}
+	for _, v := range cardButtonValues(t, card) {
+		// 按钮 value 必须带 reason/title，点击后重建结果卡才不会丢上下文。
+		if v["reason"] != "写操作" || v["title"] != "[PROD] 删除 pods/foo" {
+			t.Fatalf("bad value: %v", v)
+		}
+	}
+}
+
+func TestConfirmCardFallsBackTitle(t *testing.T) {
+	// 渲染失败返回空串：标题回落默认值，发卡不受影响。
+	card := buildConfirmCard("tok", testOp(), "")
+	header, _ := card["header"].(map[string]interface{})
+	title, _ := header["title"].(map[string]interface{})
+	if title["content"] != confirmCardTitle {
+		t.Fatalf("header = %v", header)
+	}
+}
+
+func TestDecidedCardKeepsTitleAndReason(t *testing.T) {
+	card := buildDecidedCard("approved", callbackValue{Tool: "t", Reason: "写操作", Title: "删除 pods/foo"})
+	s := string(mustMarshal(t, card))
+	if !strings.Contains(s, "删除 pods/foo") || !strings.Contains(s, "写操作") {
+		t.Fatalf("decided card lost context: %s", s)
+	}
+	// Title 缺失时结果卡同样回落默认标题。
+	fallback := string(mustMarshal(t, buildDecidedCard("approved", callbackValue{Tool: "t"})))
+	if !strings.Contains(fallback, confirmCardTitle) {
+		t.Fatalf("decided card should fall back title: %s", fallback)
+	}
 }
 
 func TestCardCallbackResponse(t *testing.T) {

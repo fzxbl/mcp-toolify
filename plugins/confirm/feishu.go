@@ -173,23 +173,43 @@ func paramsSummary(raw json.RawMessage) string {
 	return truncateBytes(text, feishuParamsSummaryMax)
 }
 
-// confirmCardTitle 是确认卡与结果卡共用的标题。
+// confirmCardTitle 是确认卡与结果卡的默认标题。
 const confirmCardTitle = "操作确认"
 
-// cardHeader 构造卡片标题栏，template 决定配色（red 待确认 / green 已同意 / grey 已超时 等）。
-func cardHeader(template string) map[string]interface{} {
+const (
+	// confirmTitleMax / confirmReasonMax 是标题与理由的展示上限：标题来自规则模板渲染，
+	// 理由可能内嵌入参，二者都可能过长，超限截断避免撑爆卡片。
+	confirmTitleMax  = 120
+	confirmReasonMax = 300
+)
+
+// cardTitle 返回卡片标题：规则渲染出的标题非空时用渲染结果，
+// 为空（未配置标题或渲染失败）时回落默认标题，保证发卡不被阻断。
+func cardTitle(op Operation) string {
+	if t := strings.TrimSpace(op.Title); t != "" {
+		return truncateBytes(t, confirmTitleMax)
+	}
+	return confirmCardTitle
+}
+
+// cardHeader 构造卡片标题栏，title 决定标题文字，template 决定配色（red 待确认 / green 已同意 / grey 已超时 等）。
+func cardHeader(template, title string) map[string]interface{} {
 	return map[string]interface{}{
-		"title":    map[string]interface{}{"tag": "plain_text", "content": confirmCardTitle},
+		"title":    map[string]interface{}{"tag": "plain_text", "content": title},
 		"template": template,
 	}
 }
 
-// confirmBodyElements 渲染操作详情（工具/命中规则/发起人 + 参数），发卡与结果卡共用，保证点击后卡片内容不变。
-// 参数摘要用 plain_text，避免模型可控的入参注入 lark_md/@ 标记误导审批人。
-func confirmBodyElements(tool, rule, requester, params string) []interface{} {
-	md := fmt.Sprintf("**工具**: %s\n**命中规则**: %s\n**发起人**: %s", tool, rule, requester)
+// confirmBodyElements 渲染操作详情（工具/命中规则/发起人 + 可选理由 + 参数），发卡与结果卡共用，保证点击后卡片内容不变。
+// 理由非空时在参数前插一行「理由」，空则整行省略；参数摘要用 plain_text，避免模型可控的入参注入 lark_md/@ 标记误导审批人。
+func confirmBodyElements(tool, rule, requester, params, reason string) []interface{} {
+	var b strings.Builder
+	fmt.Fprintf(&b, "**工具**: %s\n**命中规则**: %s\n**发起人**: %s", tool, rule, requester)
+	if reason != "" {
+		fmt.Fprintf(&b, "\n**理由：** %s", truncateBytes(reason, confirmReasonMax))
+	}
 	return []interface{}{
-		map[string]interface{}{"tag": "div", "text": map[string]interface{}{"tag": "lark_md", "content": md}},
+		map[string]interface{}{"tag": "div", "text": map[string]interface{}{"tag": "lark_md", "content": b.String()}},
 		map[string]interface{}{"tag": "div", "text": map[string]interface{}{"tag": "plain_text", "content": "参数: " + params}},
 	}
 }
@@ -200,6 +220,13 @@ func buildConfirmCard(token string, op Operation, ns string) map[string]interfac
 		value := map[string]interface{}{
 			"token": token, "action": choice,
 			"tool": op.Tool, "rule": op.MatchedSelector, "requester": op.Requester, "params": params,
+		}
+		// 理由与渲染标题一并回传，点击后结果卡才能原样保留上下文。
+		if op.Reason != "" {
+			value["reason"] = op.Reason
+		}
+		if op.Title != "" {
+			value["title"] = op.Title
 		}
 		if ns != "" {
 			value["ns"] = ns // 供回调按 ns 路由到发卡 Pod；为空时与旧卡字节一致
@@ -212,14 +239,14 @@ func buildConfirmCard(token string, op Operation, ns string) map[string]interfac
 			"value": value,
 		}
 	}
-	els := append(confirmBodyElements(op.Tool, op.MatchedSelector, op.Requester, params),
+	els := append(confirmBodyElements(op.Tool, op.MatchedSelector, op.Requester, params, op.Reason),
 		map[string]interface{}{"tag": "action", "actions": []interface{}{
 			button("同意", "primary", "approve"),
 			button("拒绝", "danger", "reject"),
 		}})
 	return map[string]interface{}{
 		"config":   map[string]interface{}{"update_multi": true},
-		"header":   cardHeader("red"),
+		"header":   cardHeader("red", cardTitle(op)),
 		"elements": els,
 	}
 }
@@ -303,7 +330,7 @@ func buildDecidedCard(kind string, v callbackValue) map[string]interface{} {
 	}
 	var els []interface{}
 	if v.Tool != "" || v.Requester != "" || v.Params != "" {
-		els = append(els, confirmBodyElements(v.Tool, v.Rule, v.Requester, v.Params)...)
+		els = append(els, confirmBodyElements(v.Tool, v.Rule, v.Requester, v.Params, v.Reason)...)
 	}
 	// 状态用一个「禁用、占满整行」的按钮呈现（比纯文字更显眼）；disabled 不可点，且不带 value，
 	// 即便某些客户端忽略 disabled 被点到，也无 token、不触发任何决策。
@@ -319,7 +346,7 @@ func buildDecidedCard(kind string, v callbackValue) map[string]interface{} {
 	})
 	return map[string]interface{}{
 		"config":   map[string]interface{}{"update_multi": true},
-		"header":   cardHeader(m.template),
+		"header":   cardHeader(m.template, cardTitle(Operation{Title: v.Title})),
 		"elements": els,
 	}
 }
