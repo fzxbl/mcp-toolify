@@ -28,18 +28,23 @@ const Name = "confirm"
 
 // confirmEvent 是一次确认的审计事件。不含入参原文，只含摘要哈希。
 type confirmEvent struct {
-	Token           string    `json:"token"`
-	Requester       string    `json:"requester"`
-	Operator        string    `json:"operator"`
-	Tool            string    `json:"tool"`
-	MatchedSelector string    `json:"matched_selector"`
-	Decision        string    `json:"decision"`
-	Replica         string    `json:"replica"`
-	ParamDigest     string    `json:"param_digest"`
-	RequestedAt     time.Time `json:"requested_at"`
-	DecidedAt       time.Time `json:"decided_at"`
-	Executed        bool      `json:"executed"`
-	ExecError       string    `json:"exec_error,omitempty"`
+	Token           string `json:"token"`
+	Requester       string `json:"requester"`
+	Operator        string `json:"operator"`
+	Tool            string `json:"tool"`
+	MatchedSelector string `json:"matched_selector"`
+	// EnforcedBy 标识判据来源：config:<rule[N]|selector 原文> 为配置规则，on_error 为运行期判定失败兜底。
+	EnforcedBy  string    `json:"enforced_by"`
+	Rule        string    `json:"rule,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
+	Title       string    `json:"title,omitempty"`
+	Decision    string    `json:"decision"`
+	Replica     string    `json:"replica"`
+	ParamDigest string    `json:"param_digest"`
+	RequestedAt time.Time `json:"requested_at"`
+	DecidedAt   time.Time `json:"decided_at"`
+	Executed    bool      `json:"executed"`
+	ExecError   string    `json:"exec_error,omitempty"`
 }
 
 func paramDigest(params json.RawMessage) string {
@@ -47,29 +52,71 @@ func paramDigest(params json.RawMessage) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// middleware 返回确认闸门。
+// newEvent 造一条待填的审计事件，发起人身份可能为空（由调用方按需拒绝）。
+func newEvent(call *runtime.Call) confirmEvent {
+	requester := ""
+	if call.Subject != nil {
+		requester = call.Subject.ID
+	}
+	return confirmEvent{
+		Requester:   requester,
+		Tool:        call.Tool,
+		Replica:     runtime.SelfHostPort(),
+		ParamDigest: paramDigest(call.Args),
+		RequestedAt: time.Now(),
+	}
+}
+
+// denyEvent 填一条配置规则或兜底的拒绝事件并返回拒绝结果。
+func denyEvent(call *runtime.Call, emit func(confirmEvent), ev confirmEvent, by, reason string) *runtime.Result {
+	ev.Decision = "denied"
+	ev.EnforcedBy = by
+	ev.Reason = reason
+	ev.DecidedAt = time.Now()
+	emit(ev)
+	return runtime.DenyResult(call, Name, reason)
+}
+
+// middleware 返回确认闸门：先合并静态 label 与投影事实，再按规则表求值。
+// deny 命中直接拒绝；确认命中发卡；投影失败按 on_error 兜底（deny 拒绝，confirm 仍发卡并说明原因）。
 func middleware(sec Section, c Confirmer, emit func(confirmEvent)) runtime.Middleware {
 	return func(next runtime.Handler) runtime.Handler {
 		return func(ctx context.Context, call *runtime.Call) (*runtime.Result, error) {
 			if call.Method != "tools/call" {
 				return next(ctx, call)
 			}
-			expr, ok := matchConfirm(sec, call.Labels)
-			if !ok {
+			labels, ferr := facts(call)
+			var hit *compiledRule
+			if ferr == nil {
+				hit, _ = sec.matchRules(labels)
+			}
+			// 投影失败且 on_error=deny：不发卡，带失败原因直接拒绝。
+			if ferr != nil && sec.onError == ActionDeny {
+				return denyEvent(call, emit, newEvent(call), "on_error", "判定失败: "+ferr.Error()), nil
+			}
+			// 规则命中 deny：不发卡，也不调 next。
+			if hit != nil && hit.action == ActionDeny {
+				ev := newEvent(call)
+				ev.MatchedSelector, ev.Rule, ev.Title = hit.raw, hit.raw, hit.renderTitle(labels)
+				return denyEvent(call, emit, ev, "config:"+hit.origin, hit.reason), nil
+			}
+			// 既没命中、投影也成功才放行；投影失败且 on_error=confirm 继续走卡。
+			if hit == nil && ferr == nil {
 				return next(ctx, call)
 			}
-			requester := ""
-			if call.Subject != nil {
-				requester = call.Subject.ID
+			ev := newEvent(call)
+			reason, title := "", ""
+			switch {
+			case ferr != nil:
+				ev.EnforcedBy = "on_error"
+				reason = "判定失败: " + ferr.Error()
+			default:
+				ev.EnforcedBy = "config:" + hit.origin
+				ev.MatchedSelector, ev.Rule, ev.Title = hit.raw, hit.raw, hit.renderTitle(labels)
+				reason, title = hit.reason, ev.Title
 			}
-			ev := confirmEvent{
-				Requester:       requester,
-				Tool:            call.Tool,
-				MatchedSelector: expr,
-				Replica:         runtime.SelfHostPort(),
-				ParamDigest:     paramDigest(call.Args),
-				RequestedAt:     time.Now(),
-			}
+			ev.Reason = reason
+			requester := ev.Requester
 			if requester == "" {
 				ev.Decision = "rejected"
 				ev.DecidedAt = time.Now()
@@ -78,11 +125,14 @@ func middleware(sec Section, c Confirmer, emit func(confirmEvent)) runtime.Middl
 			}
 			op := Operation{
 				Tool:            call.Tool,
-				MatchedSelector: expr,
+				MatchedSelector: ev.MatchedSelector,
 				Requester:       requester,
 				Replica:         ev.Replica,
-				Labels:          call.Labels,
+				Labels:          labels,
 				Params:          call.Args,
+				Rule:            ev.Rule,
+				Reason:          reason,
+				Title:           title,
 			}
 			d, err := c.Confirm(ctx, op)
 			ev.Token, ev.Operator, ev.Decision, ev.DecidedAt = d.Token, d.Operator, d.Kind, d.DecidedAt
@@ -93,15 +143,15 @@ func middleware(sec Section, c Confirmer, emit func(confirmEvent)) runtime.Middl
 				if ev.Decision == "" || ev.Decision == "approved" {
 					ev.Decision = "rejected"
 				}
-				reason := "人工确认被拒绝"
+				denyMsg := "人工确认被拒绝"
 				switch {
 				case ev.Decision == "timeout":
-					reason = "人工确认超时未处理"
+					denyMsg = "人工确认超时未处理"
 				case err != nil:
-					reason = "人工确认失败: " + err.Error()
+					denyMsg = "人工确认失败: " + err.Error()
 				}
 				emit(ev)
-				return runtime.DenyResult(call, Name, reason), nil
+				return runtime.DenyResult(call, Name, denyMsg), nil
 			}
 			res, nerr := next(ctx, call)
 			ev.Executed = true
@@ -151,8 +201,27 @@ func Install(r *runtime.Registry) error {
 	r.RoutePublic(routePattern, newCallbackHandler(w, sec.encryptKey, idType, sec.ns, sec.forwards))
 	runtime.RegisterOwnerRoutedRoute(routePattern, tokenExtractor(sec.encryptKey))
 	r.Use(middleware(sec, confirmer, emit))
+	// build 期才校验：Install 时宿主还没注册工具，此刻查 LookupTool 全是假阴性。
+	r.OnBuild(func() error {
+		for _, name := range projectorNames() {
+			if _, ok := runtime.LookupTool(name); !ok {
+				return fmt.Errorf("%w: %s", ErrDanglingProjector, name)
+			}
+			if pr, ok := LookupProjector(name); !ok || pr == nil {
+				return fmt.Errorf("%w: %s 的 projector 为 nil", ErrDanglingProjector, name)
+			}
+		}
+		log.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
+			"[mcp] confirm: rules=%d on_error=%s projectors=%d",
+			len(sec.rules), sec.onError, len(projectorNames())))
+		return nil
+	})
+	projectorSuffix := ""
+	if n := len(projectorNames()); n > 0 {
+		projectorSuffix = fmt.Sprintf(" projectors=%d", n)
+	}
 	log.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
-		"[mcp] confirm: selectors=%d timeout=%s identity_type=%s 身份为空将一律拒绝",
-		len(sec.selectors), sec.timeout, idType))
+		"[mcp] confirm: selectors=%d timeout=%s identity_type=%s%s 身份为空将一律拒绝",
+		len(sec.selectors), sec.timeout, idType, projectorSuffix))
 	return nil
 }

@@ -34,6 +34,23 @@ func event2(action, cardToken, openID string) string {
 		`"tool":"siflow.pod_open","rule":"capability=write","requester":"` + openID + `","params":"{}"}}}}`
 }
 
+func TestCallback_KeepsTitleAndReason(t *testing.T) {
+	// 按钮 value 回传的规则标题与理由必须原样出现在结果卡上，点击后不丢上下文。
+	w := newWaiters()
+	ch, _ := w.register("tok", "ou_req")
+	h := newCallbackHandler(w, testKey, "open_id", "", nil)
+	body := `{"operator":{"open_id":"ou_req"},"action":{"value":{"action":"approve","token":"tok",` +
+		`"tool":"t","requester":"ou_req","params":"{}","reason":"写操作","title":"[PROD] 删除 pods/foo"}}}`
+	rec := run(h, signedReq(body, testKey))
+	out := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(out, "[PROD] 删除 pods/foo") || !strings.Contains(out, "写操作") {
+		t.Fatalf("%d %s", rec.Code, out)
+	}
+	if d, ok := <-ch; !ok || !d.Approved {
+		t.Fatalf("%+v %v", d, ok)
+	}
+}
+
 // encReq 把明文事件按飞书加密信封 {"encrypt":...} 包好，并对该密文 body 签名（签名覆盖原始 body）。
 func encReq(t *testing.T, plaintext, key string) *http.Request {
 	body := `{"encrypt":"` + testEncrypt(t, plaintext, key) + `"}`
