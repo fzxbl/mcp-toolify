@@ -15,6 +15,12 @@ var ErrDanglingProjector = errors.New("confirm: projector 指向未注册的工�
 // 让规则能按入参内容（而不是只看工具静态 label）选择处置动作。
 //
 // 入参是已通过 MCP schema 校验的 JSON；实现不得修改入参，返回的 map 由调用方接管。
+//
+// 两条硬性规矩：
+//   - 返回的键必须带 `k8s.` 前缀：投影结果与工具静态 label（含内置 name/pkg）
+//     混在一张表里匹配，前缀隔开两个来源，避免投影键意外覆盖静态 label。
+//   - 必须在首次 Handlers()/Start() 之前注册：悬空校验只在 build 期跑一次，
+//     build 之后再注册既不校验工具是否存在，也不会让已经完成的启动失败。
 type Projector func(args json.RawMessage) map[string]string
 
 var (

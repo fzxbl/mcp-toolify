@@ -157,18 +157,21 @@ func Install(r *runtime.Registry) error {
 			if _, ok := runtime.LookupTool(name); !ok {
 				return fmt.Errorf("%w: %s", ErrDanglingProjector, name)
 			}
+			if pr, ok := LookupProjector(name); !ok || pr == nil {
+				return fmt.Errorf("%w: %s 的 projector 为 nil", ErrDanglingProjector, name)
+			}
 		}
 		log.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
 			"[mcp] confirm: rules=%d on_error=%s projectors=%d",
 			len(sec.rules), sec.onError, len(projectorNames())))
 		return nil
 	})
-	projectors := ""
+	projectorSuffix := ""
 	if n := len(projectorNames()); n > 0 {
-		projectors = fmt.Sprintf(" projectors=%d", n)
+		projectorSuffix = fmt.Sprintf(" projectors=%d", n)
 	}
 	log.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
 		"[mcp] confirm: selectors=%d timeout=%s identity_type=%s%s 身份为空将一律拒绝",
-		len(sec.selectors), sec.timeout, idType, projectors))
+		len(sec.selectors), sec.timeout, idType, projectorSuffix))
 	return nil
 }

@@ -5,8 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/fzxbl/mcp-toolify/runtime"
@@ -139,13 +137,7 @@ allow = ["capability=read"]
 
 func newInstallRegistry(t *testing.T, body string) *runtime.Registry {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "mcp.toml")
-	if err := os.WriteFile(path, []byte(installBase+body), 0600); err != nil {
-		t.Fatal(err)
-	}
-	runtime.ResetOwnerRoutedPathsForTest()
-	t.Cleanup(runtime.ResetOwnerRoutedPathsForTest)
-	return runtime.New(runtime.Config{ConfigPath: path}, nil)
+	return runtime.New(runtime.Config{ConfigPath: newTestConfigPath(t, installBase+body)}, nil)
 }
 
 func TestInstallOK(t *testing.T) {
