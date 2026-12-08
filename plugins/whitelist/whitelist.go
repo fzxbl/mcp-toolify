@@ -8,9 +8,34 @@ package whitelist
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 
 	"github.com/fzxbl/mcp-toolify/runtime"
 )
+
+// Install 安装白名单插件。名单在此刻从环境变量读一次；改名单需重启进程。
+func Install(r *runtime.Registry) error {
+	r.Named(Name)
+	var cfg Config
+	if err := r.Config(&cfg); err != nil {
+		return fmt.Errorf("whitelist 读配置: %w", err)
+	}
+	sec, err := cfg.Whitelist.normalize()
+	if err != nil {
+		return fmt.Errorf("[whitelist] 配置无效: %w", err)
+	}
+	r.Use(middleware(sec))
+	// 启动日志声明生效策略：只打人数，名单内容不进日志。
+	log := r.Logger()
+	log.Log(context.Background(), slog.LevelInfo,
+		fmt.Sprintf("[mcp] whitelist: tools=%q users=%d", sec.exprs, len(sec.users)))
+	if len(sec.users) == 0 {
+		log.Log(context.Background(), slog.LevelWarn,
+			"[mcp] whitelist: 名单为空，受控工具对所有人拒绝")
+	}
+	return nil
+}
 
 // 拒绝时回给调用方的原因（DenyResult 会加上 "permission denied: " 前缀）。
 const (

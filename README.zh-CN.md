@@ -159,7 +159,7 @@ func Install(r *runtime.Registry) error
 ```text
 audit ▸ 策略插件 ▸ spill
 ```
-audit 位于最外层，用于异步、尽力而为地把调用上下文交给宿主注册的 Sink，详见 [audit 文档](plugins/audit/README.zh-CN.md)。策略插件 confirm 位于两者之间，其文档见 [confirm 文档](plugins/confirm/README.zh-CN.md)。spill 位于最内层，将超阈值结果写入本地文件并返回摘要与访问入口，详见 [spill 文档](plugins/spill/README.zh-CN.md)。
+audit 位于最外层，用于异步、尽力而为地把调用上下文交给宿主注册的 Sink，详见 [audit 文档](plugins/audit/README.zh-CN.md)。策略插件 whitelist、confirm 位于两者之间，按此顺序安装：whitelist 按人放行受控工具，文档见 [whitelist 文档](plugins/whitelist/README.zh-CN.md)；confirm 的文档见 [confirm 文档](plugins/confirm/README.zh-CN.md)。spill 位于最内层，将超阈值结果写入本地文件并返回摘要与访问入口，详见 [spill 文档](plugins/spill/README.zh-CN.md)。
 
 部署所需插件应通过 `required_plugins` 声明；缺少任一插件时启动失败。插件位于进程信任边界内，不是沙箱：插件可以改写 `Call.Tool` 和 `Call.Args`，改写内容会影响最终执行，因此只应安装经过审查的插件。开发接口与约束见[插件开发文档](docs/plugin-development.zh-CN.md)。
 
@@ -200,6 +200,7 @@ MCP 端点落在 `prefix` 本身，插件路由落在 `prefix + "/plugin"` 之�
 - [Audit 插件](plugins/audit/README.zh-CN.md)
 - [Confirm 插件](plugins/confirm/README.zh-CN.md)
 - [Spill 插件](plugins/spill/README.zh-CN.md)
+- [Whitelist 插件](plugins/whitelist/README.zh-CN.md)
 
 ## 许可
 

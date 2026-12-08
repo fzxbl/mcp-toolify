@@ -231,6 +231,21 @@ deny = ["!risk", "!capability", "dangerous=true"]
 # max_args_bytes = 1024
 # max_result_bytes = 2048
 
+# ── whitelist plugin (only when plugins/whitelist is installed) ────────────
+# EN: Per-person gate: a tools/call matching any `tools` selector runs only when
+#     Subject.ID is in the comma-separated list held by the env var named in
+#     `users_env`; everyone else (and calls with no identity) is denied.
+#     Install it after audit and before confirm. tools/list is not filtered.
+#     An unset variable fails startup; a variable set to "" means an empty list
+#     (controlled tools denied for everyone). Restart to pick up list changes.
+# 中: 按人放行：命中任一 `tools` 选择器的 tools/call，只有 Subject.ID 在 `users_env`
+#     指向的环境变量（逗号分隔）名单内才执行；其余（含取不到身份）直接拒绝。
+#     装在 audit 之后、confirm 之前。tools/list 不过滤。
+#     变量未设置启动失败；设置为空串表示名单为空（受控工具对所有人拒绝）。改名单需重启。
+# [whitelist]
+# tools     = ["risk=high"]
+# users_env = "MCP_WHITELIST_USERS"
+
 # ── spill plugin (only when plugins/spill is installed) ────────────────────
 # EN: The spill plugin reads this section itself; keep it commented out unless
 #     you actually call spill.Install(r) — see the claim rule just above.
