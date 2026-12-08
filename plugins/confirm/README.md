@@ -46,6 +46,24 @@ Any invalid value fails startup; defaults are never applied silently.
 3. **A process restart loses in-flight approvals**: pending requests end rejected and the caller must retry.
 4. **"Reads pass, writes only for the allowlist" on one tool**: register a projector that turns arguments into facts (e.g. `k8s.op`), write a rule that sends only writes to confirm (e.g. `when = "k8s.op in (create,update,delete)"`), and set `allow_requesters_env`. Reads match no rule and pass; writes reach a card only for requesters on the list.
 
+## Audit fields
+
+Every confirmation decision (approved, rejected on the card, timeout, `deny` rule, `on_error`, allowlist denial, missing identity) is written into `Call.Meta`, and an outer audit plugin records it in `Event.Meta`. Calls that match no rule and pass through write nothing. Empty fields are not written (e.g. a `deny` rule has no `confirm.operator` or `confirm.token`).
+
+| Key | Content |
+|-----|---------|
+| `confirm.decision` | `approved` / `rejected` / `timeout` / `denied` |
+| `confirm.enforced_by` | `config:rule[N]`, `config:selector "…"`, `on_error`, `allowlist` |
+| `confirm.rule` | the matched rule expression |
+| `confirm.reason` / `confirm.title` | match reason, rendered card title |
+| `confirm.operator` | who acted on the card |
+| `confirm.token` / `confirm.replica` | confirmation token and handling replica, for reconciling with Feishu callbacks |
+
+- audit must be installed before confirm (outer to it) to see these keys.
+- audit caps each value at 256 bytes; long reasons or titles get truncated.
+- confirm still writes its own JSON audit log line (`[mcp] confirm: {...}`), so deployments without audit keep a record.
+- Go code can read them via exported constants, e.g. `confirm.MetaDecision`.
+
 ## Deployment prerequisites
 
 - **Configure the card callback as plaintext + signature.** Do not enable body encryption in the Feishu console. `card_encrypt_key_env` is used only for signature verification.

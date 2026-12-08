@@ -58,6 +58,26 @@ allow_requesters_env = "CONFIRM_ALLOW_REQUESTERS" # 可选：存放发起人白�
    命中 confirm（如 `when = "k8s.op in (create,update,delete)"`），再配 `allow_requesters_env`。
    读操作不命中规则直接放行；写操作只有白名单内的人能收到卡片并确认执行。
 
+## 审计字段
+
+每次确认决定（同意、卡片拒绝、超时、`deny` 规则、`on_error`、白名单拒绝、身份为空）都会
+写进 `Call.Meta`，外层的 audit 插件会把它们记进 `Event.Meta`。未命中任何规则的放行调用不写。
+值为空的字段不写（例如 `deny` 规则没有 `confirm.operator`、`confirm.token`）。
+
+| 键 | 内容 |
+|----|------|
+| `confirm.decision` | `approved` / `rejected` / `timeout` / `denied` |
+| `confirm.enforced_by` | `config:rule[N]`、`config:selector "…"`、`on_error`、`allowlist` |
+| `confirm.rule` | 命中的规则表达式 |
+| `confirm.reason` / `confirm.title` | 命中原因、渲染后的卡片标题 |
+| `confirm.operator` | 在卡片上操作的人 |
+| `confirm.token` / `confirm.replica` | 确认 token、处理本次确认的副本，用于和飞书回调对账 |
+
+- audit 必须装在 confirm 之前（更外层）才能读到这些键。
+- audit 对单个值限 256 字节，超长的 reason/title 会被截断。
+- confirm 自己仍会输出一行 JSON 审计日志（`[mcp] confirm: {...}`），不装 audit 的部署也有记录。
+- Go 代码里可以用导出常量读取，例如 `confirm.MetaDecision`。
+
 ## 部署前提
 
 - **回调配置为「明文 + 签名」**：飞书后台的卡片回调不要开启加密。`card_encrypt_key_env`
