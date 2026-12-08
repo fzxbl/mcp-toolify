@@ -382,3 +382,94 @@ func TestRuleEmptyWhenIsCatchAll(t *testing.T) {
 		t.Fatal("empty when must match nil labels")
 	}
 }
+
+func mustNormalize(t *testing.T, s Section) Section {
+	t.Helper()
+	got, err := s.normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestAllowlistOffByDefault(t *testing.T) {
+	got := mustNormalize(t, validSection(t))
+	if got.allowlist != nil || !got.requesterAllowed("anyone") {
+		t.Fatalf("allowlist=%v", got.allowlist)
+	}
+}
+
+func TestAllowlistBlankEnvNameIsOff(t *testing.T) {
+	s := validSection(t)
+	s.AllowRequestersEnv = "   "
+	got := mustNormalize(t, s)
+	if got.allowlist != nil || !got.requesterAllowed("anyone") {
+		t.Fatalf("allowlist=%v", got.allowlist)
+	}
+}
+
+func TestAllowlistEnvUnsetFails(t *testing.T) {
+	s := validSection(t)
+	s.AllowRequestersEnv = "CF_ALLOW_UNSET_NOPE"
+	_, err := s.normalize()
+	if err == nil || !strings.Contains(err.Error(), "allow_requesters_env") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestAllowlistEmptyValueDeniesAll(t *testing.T) {
+	for _, v := range []string{"", " ", ",", " , ,"} {
+		t.Setenv("CF_ALLOW", v)
+		s := validSection(t)
+		s.AllowRequestersEnv = "CF_ALLOW"
+		got := mustNormalize(t, s)
+		if got.allowlist == nil || len(got.allowlist) != 0 || got.requesterAllowed("ou_a") {
+			t.Fatalf("value %q: allowlist=%v", v, got.allowlist)
+		}
+	}
+}
+
+func TestAllowlistParse(t *testing.T) {
+	t.Setenv("CF_ALLOW", " ou_a , ,ou_b,ou_a,")
+	s := validSection(t)
+	s.AllowRequestersEnv = "CF_ALLOW"
+	got := mustNormalize(t, s)
+	if len(got.allowlist) != 2 {
+		t.Fatalf("allowlist=%v", got.allowlist)
+	}
+	for _, id := range []string{"ou_a", "ou_b"} {
+		if !got.requesterAllowed(id) {
+			t.Fatalf("%s should be allowed", id)
+		}
+	}
+	for _, id := range []string{"ou_c", "OU_A", ""} {
+		if got.requesterAllowed(id) {
+			t.Fatalf("%q should not be allowed", id)
+		}
+	}
+}
+
+func TestAllowlistDecodesFromTOML(t *testing.T) {
+	t.Setenv("CF_SECRET", "s3cret")
+	t.Setenv("CF_KEY", "k3y")
+	t.Setenv("CF_ALLOW", "ou_a")
+	src := `[confirm]
+confirm = ["risk=high"]
+app_id = "cli_x"
+app_secret_env = "CF_SECRET"
+card_encrypt_key_env = "CF_KEY"
+allow_requesters_env = "CF_ALLOW"
+`
+	var cfg Config
+	md, err := toml.Decode(src, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range md.Undecoded() {
+		t.Fatalf("undecoded key: %s", k)
+	}
+	sec := mustNormalize(t, cfg.Confirm)
+	if !sec.requesterAllowed("ou_a") || sec.requesterAllowed("ou_b") {
+		t.Fatalf("allowlist=%v", sec.allowlist)
+	}
+}
