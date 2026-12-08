@@ -53,6 +53,9 @@ type Section struct {
 	Ns string `toml:"ns"`
 	// Forward 是转发表：回调卡片携带的 ns 属于其它服务时，反代到对应 upstream。
 	Forward []ForwardRule `toml:"forward"`
+	// AllowRequestersEnv 是存放发起人白名单的环境变量名，值为逗号分隔的 ID（类型同 identity_type）。
+	// 省略即不启用；配了但变量未设置则启动失败；变量为空表示名单为空，走到发卡的调用全部拒绝。
+	AllowRequestersEnv string `toml:"allow_requesters_env"`
 
 	// 以下由 normalize 填充。
 	rules         []compiledRule
@@ -66,6 +69,8 @@ type Section struct {
 	timeout       time.Duration
 	ns            string
 	forwards      map[string]string // ns -> upstream
+	// allowlist 为 nil 表示白名单未启用；非 nil（可能为空）表示启用，只有集合内的发起人能走到发卡。
+	allowlist map[string]struct{}
 }
 
 // Rule 是 [[confirm.rule]] 的一条：匹配 When 的调用按 Action 处置。
@@ -233,7 +238,37 @@ func (s Section) normalize() (Section, error) {
 		}
 		s.forwards[ns] = r.Upstream
 	}
+
+	// 白名单要区分「变量未设置」（多半是名字拼错，启动失败）与「设置为空」（名单为空，全部拒绝），
+	// 所以用 LookupEnv，不复用把两者都当错误的 readEnv。
+	if name := strings.TrimSpace(s.AllowRequestersEnv); name != "" {
+		v, ok := os.LookupEnv(name)
+		if !ok {
+			return s, fmt.Errorf("confirm: allow_requesters_env 指向的环境变量 %s 未设置", name)
+		}
+		s.allowlist = parseAllowlist(v)
+	}
 	return s, nil
+}
+
+// parseAllowlist 把逗号分隔的 ID 解析成集合：去掉首尾空白、跳过空项、去重。总是返回非 nil。
+func parseAllowlist(raw string) map[string]struct{} {
+	m := map[string]struct{}{}
+	for _, id := range strings.Split(raw, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			m[id] = struct{}{}
+		}
+	}
+	return m
+}
+
+// requesterAllowed 判断发起人能否走到发卡：白名单未启用时一律允许，否则须在集合内（精确匹配）。
+func (s Section) requesterAllowed(id string) bool {
+	if s.allowlist == nil {
+		return true
+	}
+	_, ok := s.allowlist[id]
+	return ok
 }
 
 func readEnv(field, name string) (string, error) {

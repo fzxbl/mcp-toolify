@@ -24,6 +24,7 @@ app_secret_env       = "FEISHU_APP_SECRET"    # 存放 app secret 的环境变�
 card_encrypt_key_env = "FEISHU_CARD_KEY"      # 存放卡片回调 Encrypt Key 的环境变量名
 identity_type        = "open_id"              # open_id（默认）| user_id | union_id
 timeout              = "300s"                 # 等待确认的时长；省略取 300s
+allow_requesters_env = "CONFIRM_ALLOW_REQUESTERS" # 可选：存放发起人白名单的环境变量名
 ```
 
 ### 字段
@@ -35,6 +36,14 @@ timeout              = "300s"                 # 等待确认的时长；省略�
   或环境变量未设置/为空，启动失败。
 - `identity_type`（默认 `open_id`）：接收人 ID 类型，只能是 `open_id`、`user_id`、`union_id`。
 - `timeout`（默认 `300s`）：duration 字符串，必须大于 0。
+- `allow_requesters_env`（可选）：存放发起人白名单的**环境变量名**。变量值是逗号分隔的发起人 ID，
+  类型与 `identity_type` 一致，例如 `ou_aaa,ou_bbb`；每项去掉首尾空白，空项跳过，区分大小写。
+  - 不配（或配成空串）：不启用白名单，行为与以前一致。
+  - 配了但变量未设置：启动失败，防止名字拼错导致白名单悄悄失效。
+  - 变量设置为空：名单为空，所有要发卡的调用一律拒绝，启动时打一条 Warn。
+  - 只作用于要发卡的调用（命中 confirm 规则，或 `on_error = confirm`）：不在名单内直接拒绝、不发卡，
+    审计事件 `enforced_by = allowlist`。`deny` 规则和未命中规则的调用不受影响。名单内的人仍要本人点「同意」。
+  - 放在 ConfigMap 里时，改完需重启 Pod 才生效（环境变量只在进程启动时读取）。
 
 写错任何一项都让启动失败，不会静默取默认值。
 
@@ -45,6 +54,9 @@ timeout              = "300s"                 # 等待确认的时长；省略�
 2. **`identity_type = user_id` 需要飞书应用开通 user_id 权限**，否则回调里的操作人 ID 为空，
    每次确认都会被拒绝。`open_id` 不需要额外权限。
 3. **进程重启会丢失在途审批**：重启时未决的请求以拒绝结束，需调用方重新发起。
+4. **同一工具「读放行、写仅白名单」**：用投影器把入参投影成事实（如 `k8s.op`），让规则只对写操作
+   命中 confirm（如 `when = "k8s.op in (create,update,delete)"`），再配 `allow_requesters_env`。
+   读操作不命中规则直接放行；写操作只有白名单内的人能收到卡片并确认执行。
 
 ## 部署前提
 

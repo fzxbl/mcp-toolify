@@ -5,6 +5,7 @@
 //
 //  1. fail closed：发卡失败、超时、拒绝、拿不到发起人身份，一律不执行。
 //  2. Subject.ID 为空（基座默认不信任身份头）时无法确定向谁发卡，命中的调用一律拒绝。
+//     配了 allow_requesters_env 时，发起人不在白名单内同样直接拒绝、不发卡。
 //  3. 每次命中的调用恰好产生一条审计事件（单行 JSON，Info 级），事件里只有入参摘要
 //     的哈希，没有入参原文。
 //  4. 回调端点 /confirm/callback 是公开路由（飞书服务器不带 Bearer），多副本下按
@@ -18,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/fzxbl/mcp-toolify/runtime"
@@ -79,6 +81,7 @@ func denyEvent(call *runtime.Call, emit func(confirmEvent), ev confirmEvent, by,
 
 // middleware 返回确认闸门：先合并静态 label 与投影事实，再按规则表求值。
 // deny 命中直接拒绝；确认命中发卡；投影失败按 on_error 兜底（deny 拒绝，confirm 仍发卡并说明原因）。
+// 发卡前若启用了白名单，发起人不在名单内直接拒绝。
 func middleware(sec Section, c Confirmer, emit func(confirmEvent)) runtime.Middleware {
 	return func(next runtime.Handler) runtime.Handler {
 		return func(ctx context.Context, call *runtime.Call) (*runtime.Result, error) {
@@ -122,6 +125,15 @@ func middleware(sec Section, c Confirmer, emit func(confirmEvent)) runtime.Middl
 				ev.DecidedAt = time.Now()
 				emit(ev)
 				return runtime.DenyResult(call, Name, "需人工确认，但无法确定发起人身份"), nil
+			}
+			// 白名单：要发卡的调用（confirm 命中或 on_error=confirm），发起人不在名单内直接拒绝、不发卡。
+			// 不走 denyEvent：要保留命中规则的 reason，只把判据来源标成 allowlist。
+			if !sec.requesterAllowed(requester) {
+				ev.Decision = "denied"
+				ev.EnforcedBy = "allowlist"
+				ev.DecidedAt = time.Now()
+				emit(ev)
+				return runtime.DenyResult(call, Name, "需人工确认，但发起人不在确认白名单中"), nil
 			}
 			op := Operation{
 				Tool:            call.Tool,
@@ -221,7 +233,18 @@ func Install(r *runtime.Registry) error {
 		projectorSuffix = fmt.Sprintf(" projectors=%d", n)
 	}
 	log.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
-		"[mcp] confirm: selectors=%d timeout=%s identity_type=%s%s 身份为空将一律拒绝",
-		len(sec.selectors), sec.timeout, idType, projectorSuffix))
+		"[mcp] confirm: selectors=%d timeout=%s identity_type=%s%s allowlist=%s 身份为空将一律拒绝",
+		len(sec.selectors), sec.timeout, idType, projectorSuffix, allowlistLogValue(sec.allowlist)))
+	if sec.allowlist != nil && len(sec.allowlist) == 0 {
+		log.Log(context.Background(), slog.LevelWarn, "[mcp] confirm: 确认白名单为空，命中 confirm 的调用将全部拒绝")
+	}
 	return nil
+}
+
+// allowlistLogValue 给启动日志用：未启用为 off，否则只给人数，不打印具体 ID。
+func allowlistLogValue(m map[string]struct{}) string {
+	if m == nil {
+		return "off"
+	}
+	return strconv.Itoa(len(m))
 }
