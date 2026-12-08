@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/fzxbl/mcp-toolify/runtime"
@@ -232,7 +233,18 @@ func Install(r *runtime.Registry) error {
 		projectorSuffix = fmt.Sprintf(" projectors=%d", n)
 	}
 	log.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
-		"[mcp] confirm: selectors=%d timeout=%s identity_type=%s%s 身份为空将一律拒绝",
-		len(sec.selectors), sec.timeout, idType, projectorSuffix))
+		"[mcp] confirm: selectors=%d timeout=%s identity_type=%s%s allowlist=%s 身份为空将一律拒绝",
+		len(sec.selectors), sec.timeout, idType, projectorSuffix, allowlistLogValue(sec.allowlist)))
+	if sec.allowlist != nil && len(sec.allowlist) == 0 {
+		log.Log(context.Background(), slog.LevelWarn, "[mcp] confirm: 确认白名单为空，命中 confirm 的调用将全部拒绝")
+	}
 	return nil
+}
+
+// allowlistLogValue 给启动日志用：未启用为 off，否则只给人数，不打印具体 ID。
+func allowlistLogValue(m map[string]struct{}) string {
+	if m == nil {
+		return "off"
+	}
+	return strconv.Itoa(len(m))
 }

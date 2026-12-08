@@ -20,6 +20,7 @@ app_secret_env       = "FEISHU_APP_SECRET"    # env var NAME holding the app sec
 card_encrypt_key_env = "FEISHU_CARD_KEY"      # env var NAME holding the card callback Encrypt Key
 identity_type        = "open_id"              # open_id (default) | user_id | union_id
 timeout              = "300s"                 # how long to wait; default 300s
+allow_requesters_env = "CONFIRM_ALLOW_REQUESTERS" # optional: env var NAME holding the requester allowlist
 ```
 
 ### Fields
@@ -29,6 +30,12 @@ timeout              = "300s"                 # how long to wait; default 300s
 - `app_secret_env` / `card_encrypt_key_env`: give the **environment variable names** only; secrets stay out of the config file. A missing name, or an unset/empty variable, fails startup.
 - `identity_type` (default `open_id`): requester ID type; one of `open_id`, `user_id`, `union_id`.
 - `timeout` (default `300s`): duration string, must be greater than 0.
+- `allow_requesters_env` (optional): the **environment variable name** holding the requester allowlist. Its value is a comma-separated list of requester IDs of the configured `identity_type`, e.g. `ou_aaa,ou_bbb`. Each entry is trimmed, empty entries are skipped, matching is case-sensitive.
+  - Not set (or set to an empty string): no allowlist; behavior is unchanged.
+  - Set, but the variable is not defined: startup fails, so a misspelled name cannot silently disable the allowlist.
+  - Variable defined but empty: the allowlist is empty, every call that would get a card is rejected, and a Warn is logged at startup.
+  - It applies only to calls that would get a card (a confirm rule matched, or `on_error = confirm`): a requester outside the list is rejected without a card, and the audit event has `enforced_by = allowlist`. `deny` rules and calls that match no rule are unaffected. Requesters on the list still have to approve the card themselves.
+  - When the value comes from a ConfigMap, restart the Pod after changing it; environment variables are read only at process start.
 
 Any invalid value fails startup; defaults are never applied silently.
 
@@ -37,6 +44,7 @@ Any invalid value fails startup; defaults are never applied silently.
 1. **Fail closed**: timeout, any error (card send failure, signature failure, etc.), or an empty requester identity all result in **rejection**. The tool does not run.
 2. **`identity_type = user_id` requires the Feishu app to have the user_id permission.** Otherwise the operator ID in the callback is empty and every confirmation is rejected. `open_id` needs no extra permission.
 3. **A process restart loses in-flight approvals**: pending requests end rejected and the caller must retry.
+4. **"Reads pass, writes only for the allowlist" on one tool**: register a projector that turns arguments into facts (e.g. `k8s.op`), write a rule that sends only writes to confirm (e.g. `when = "k8s.op in (create,update,delete)"`), and set `allow_requesters_env`. Reads match no rule and pass; writes reach a card only for requesters on the list.
 
 ## Deployment prerequisites
 

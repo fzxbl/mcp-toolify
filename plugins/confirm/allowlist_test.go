@@ -145,3 +145,62 @@ func TestAllowlistIgnoredOnPassAndDeny(t *testing.T) {
 		t.Fatalf("events %+v", evs)
 	}
 }
+
+func TestAllowlistLogValue(t *testing.T) {
+	if got := allowlistLogValue(nil); got != "off" {
+		t.Fatalf("nil: %q", got)
+	}
+	if got := allowlistLogValue(map[string]struct{}{}); got != "0" {
+		t.Fatalf("empty: %q", got)
+	}
+	if got := allowlistLogValue(map[string]struct{}{"a": {}, "b": {}}); got != "2" {
+		t.Fatalf("two: %q", got)
+	}
+}
+
+func installWithLog(t *testing.T, extra string) *captureLogger {
+	t.Helper()
+	t.Setenv("CF_SECRET", "s")
+	t.Setenv("CF_KEY", "k")
+	rec := &captureLogger{}
+	path := newTestConfigPath(t, installBase+`
+[confirm]
+confirm = ["risk=high"]
+app_id = "cli_x"
+app_secret_env = "CF_SECRET"
+card_encrypt_key_env = "CF_KEY"
+`+extra)
+	r := runtime.New(runtime.Config{ConfigPath: path, Logger: rec}, nil)
+	if err := Install(r); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	return rec
+}
+
+func TestInstallLogsAllowlistOff(t *testing.T) {
+	rec := installWithLog(t, "")
+	if !rec.findLine("身份为空将一律拒绝", "allowlist=off") || rec.find("白名单为空") {
+		t.Fatalf("logs: %v", rec.msgs)
+	}
+}
+
+func TestInstallLogsAllowlistCount(t *testing.T) {
+	t.Setenv("CF_ALLOW", "ou_a,ou_b")
+	rec := installWithLog(t, `allow_requesters_env = "CF_ALLOW"`+"\n")
+	if !rec.findLine("身份为空将一律拒绝", "allowlist=2") || rec.find("白名单为空") {
+		t.Fatalf("logs: %v", rec.msgs)
+	}
+	for _, m := range rec.msgs {
+		if strings.Contains(m, "ou_a") {
+			t.Fatalf("log leaks id: %q", m)
+		}
+	}
+}
+
+func TestInstallWarnsEmptyAllowlist(t *testing.T) {
+	t.Setenv("CF_ALLOW", "")
+	rec := installWithLog(t, `allow_requesters_env = "CF_ALLOW"`+"\n")
+	if !rec.findLine("身份为空将一律拒绝", "allowlist=0") || !rec.find("确认白名单为空") {
+		t.Fatalf("logs: %v", rec.msgs)
+	}
+}
