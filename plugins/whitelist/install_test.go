@@ -115,11 +115,20 @@ func TestInstallLogsEmptyListWarning(t *testing.T) {
 }
 
 // TestDenialReachesAudit：装在外层的 audit 必须能记下白名单拒绝的拒绝方、原因与 whitelist.* 判据。
-// audit.OnEvent 是进程级注册，本包只有这一个测试注册 sink。
+// audit.OnEvent 是进程级注册且没有注销接口，本包只有这一个测试注册 sink。
+//
+// sink 用非阻塞写入：`go test -count=N` 会把本测试跑 N 遍，每遍都追加一个 sink 而旧 sink
+// 的 channel 已无人读取。阻塞写会让 audit 的单 worker 在第 N 遍永久卡住。
 func TestDenialReachesAudit(t *testing.T) {
 	t.Setenv("WL_USERS", "ou_a")
 	events := make(chan audit.Event, 8)
-	audit.OnEvent(func(e audit.Event) error { events <- e; return nil })
+	audit.OnEvent(func(e audit.Event) error {
+		select {
+		case events <- e:
+		default:
+		}
+		return nil
+	})
 
 	r := newRegistry(t, installSection, &captureLogger{})
 	if err := audit.Install(r); err != nil {
