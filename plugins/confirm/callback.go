@@ -50,6 +50,8 @@ type callbackValue struct {
 	// Reason/Title 为发卡时的命中理由与渲染标题，点击后用于原样重建结果卡。
 	Reason string `json:"reason"`
 	Title  string `json:"title"`
+	// Summary 为发卡时投影器给出的展示文本；旧卡没有该字段，回落 Params。
+	Summary string `json:"summary"`
 	// Ns 为发卡 Pod 所属命名空间，仅用于回调路由，本地决策不依赖。
 	Ns string `json:"ns"`
 }
