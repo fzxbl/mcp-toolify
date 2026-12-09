@@ -95,23 +95,33 @@ func TestInstallOK(t *testing.T) {
 func TestInstallMissingSectionFails(t *testing.T) {
 	r := newRegistry(t, "", &captureLogger{})
 	err := Install(r)
-	if err == nil || !strings.Contains(err.Error(), "[whitelist] 配置无效") {
-		t.Fatalf("err=%v, want [whitelist] 配置无效", err)
+	// 报错要提示「段缺失」，否则运维会去找一个不存在的 tools 行。
+	for _, want := range []string{"[whitelist] 配置无效", "缺少 [whitelist] 段"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("err=%v, want contains %q", err, want)
+		}
 	}
 }
 
 func TestInstallLogsEmptyListWarning(t *testing.T) {
-	t.Setenv("WL_USERS", "")
-	log := &captureLogger{}
-	if err := Install(newRegistry(t, installSection, log)); err != nil {
-		t.Fatalf("Install: %v", err)
+	for _, tc := range []struct{ name, users string }{
+		{"empty string", ""},
+		{"only separators", " , ,"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("WL_USERS", tc.users)
+			log := &captureLogger{}
+			if err := Install(newRegistry(t, installSection, log)); err != nil {
+				t.Fatalf("Install: %v", err)
+			}
+			for _, l := range log.snapshot() {
+				if l.level == slog.LevelWarn && strings.Contains(l.msg, "名单为空") {
+					return
+				}
+			}
+			t.Fatalf("want a Warn containing 名单为空, got %+v", log.snapshot())
+		})
 	}
-	for _, l := range log.snapshot() {
-		if l.level == slog.LevelWarn && strings.Contains(l.msg, "名单为空") {
-			return
-		}
-	}
-	t.Fatalf("want a Warn containing 名单为空, got %+v", log.snapshot())
 }
 
 // TestDenialReachesAudit：装在外层的 audit 必须能记下白名单拒绝的拒绝方、原因与 whitelist.* 判据。

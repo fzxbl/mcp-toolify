@@ -64,6 +64,7 @@ audit 插件记进 `Event.DeniedBy` / `Event.DenyReason`。另外以下键写进
 | `whitelist.cause` | `no_identity`（取不到身份）/ `not_in_list`（不在名单） |
 
 - audit 必须装在 whitelist 之前（更外层）才能读到这些键。
+- audit 对单个值限 256 字节，超长的选择器原文（`whitelist.matched`）会被截断。
 - Go 代码里可以用导出常量读取，例如 `whitelist.MetaCause`。
 - 请求路径不逐条打日志；启动日志只打选择器和名单人数，不打名单内容。
 

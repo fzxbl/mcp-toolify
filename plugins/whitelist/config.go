@@ -32,8 +32,10 @@ type Section struct {
 }
 
 func (s Section) normalize() (Section, error) {
+	// 配置文件里没有 [whitelist] 段时 Section 是零值，也落在这里；文案点明两种可能，
+	// 免得运维去找一个本不存在的 tools 行。
 	if len(s.Tools) == 0 {
-		return s, fmt.Errorf("whitelist: tools 为空，装了插件却不拦任何工具")
+		return s, fmt.Errorf("whitelist: tools 为空（或缺少 [whitelist] 段），装了插件却不拦任何工具")
 	}
 	s.selectors = make([]selector.Selector, 0, len(s.Tools))
 	s.exprs = make([]string, 0, len(s.Tools))
