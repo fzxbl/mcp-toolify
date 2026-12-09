@@ -39,6 +39,28 @@ allow_requesters_env = "CONFIRM_ALLOW_REQUESTERS" # optional: env var NAME holdi
 
 Any invalid value fails startup; defaults are never applied silently.
 
+### Callback forwarding (`[[confirm.forward]]`)
+
+Several services can share one Feishu card callback URL. The button `value.ns` decides who handles a callback: if it matches a `[[confirm.forward]]` entry (and differs from this plugin's own `ns`), the callback is forwarded; otherwise it is decided locally. Only callbacks that passed signature verification and decryption are ever forwarded; unauthenticated or undecryptable ones are rejected first.
+
+```toml
+[[confirm.forward]]
+ns = "vecli"
+upstream = "http://127.0.0.1:8888/vecli/feishu/callback"   # mode defaults to raw
+
+[[confirm.forward]]
+ns = "dsh"
+upstream = "http://agent-runtime.ai-ops.svc.cluster.local:3090/feishu/card-callback"
+mode = "plaintext"
+```
+
+- `ns`: the namespace in the button `value.ns`. Must be unique and different from this plugin's own `ns`.
+- `upstream`: full `http(s)` URL including the path.
+- `mode` (default `raw`):
+  - `raw`: reverse-proxies the original encrypted body and the `X-Lark-*` signature headers unchanged. The receiver must hold the same encrypt key and verify again. On failure it returns 502.
+  - `plaintext`: forwards the decrypted, **unsigned** JSON, without `X-Lark-*` headers and with `X-Confirm-Forwarded: 1`. Timeout is 2.5 s, redirects are not followed. On failure (unreachable, timeout, non-2xx) it returns 200 with an error toast (`操作未送达，请稍后重试`) and the card stays as is. Use it only for internal services reached over a trusted network path that do low-risk operations only, because the receiver cannot verify who sent the request.
+- Forwarded requests carry `X-Confirm-Forwarded: 1`; a callback that already has it is never forwarded again, which prevents loops.
+
 ## What deployers must know
 
 1. **Fail closed**: timeout, any error (card send failure, signature failure, etc.), or an empty requester identity all result in **rejection**. The tool does not run.

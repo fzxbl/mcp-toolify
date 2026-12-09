@@ -47,6 +47,28 @@ allow_requesters_env = "CONFIRM_ALLOW_REQUESTERS" # 可选：存放发起人白�
 
 写错任何一项都让启动失败，不会静默取默认值。
 
+### 回调转发（`[[confirm.forward]]`）
+
+多个服务可以共用同一个飞书卡片回调地址。由按钮 `value.ns` 决定谁来处理：命中某条 `[[confirm.forward]]`（且不等于本插件自己的 `ns`）就转发，否则本地决策。只有通过验签和解密的回调才会被转发；未鉴权或解不开的回调会先被拒绝。
+
+```toml
+[[confirm.forward]]
+ns = "vecli"
+upstream = "http://127.0.0.1:8888/vecli/feishu/callback"   # mode 省略即 raw
+
+[[confirm.forward]]
+ns = "dsh"
+upstream = "http://agent-runtime.ai-ops.svc.cluster.local:3090/feishu/card-callback"
+mode = "plaintext"
+```
+
+- `ns`：按钮 `value.ns` 里的命名空间。不能重复，也不能与本插件自己的 `ns` 相同。
+- `upstream`：完整的 `http(s)` URL，含路径。
+- `mode`（默认 `raw`）：
+  - `raw`：原样反代加密 body 与 `X-Lark-*` 签名头，接收方需持同一 encrypt_key 复验。失败回 502。
+  - `plaintext`：转发解密后的**未签名**明文 JSON，不带 `X-Lark-*` 头，带 `X-Confirm-Forwarded: 1`。超时 2.5 秒，不跟随重定向。失败（不可达、超时、非 2xx）回 200 加错误 toast（`操作未送达，请稍后重试`），卡片保持不变。接收方无法验证请求来源，只应用于网络路径可信、只做低风险操作的内部服务。
+- 转发请求带 `X-Confirm-Forwarded: 1`；已带该头的回调不会再转发，防止环路。
+
 ## 使用方必须知道的
 
 1. **fail-closed**：超时、任何异常（发卡失败、回调验签失败等）、取不到发起人身份，一律按

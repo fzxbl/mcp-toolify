@@ -107,23 +107,24 @@ func (p callbackPayload) operator(identityType string) string {
 }
 
 // decodePayload 解出回调明文：若 body 是 {"encrypt":...} 则用 encryptKey 解密后解析，
-// 否则直接解析。encrypted 标明是否为加密信封（供防伪造判定）。
-func decodePayload(raw []byte, encryptKey string) (p callbackPayload, encrypted bool, err error) {
+// 否则直接解析。encrypted 标明是否为加密信封（供防伪造判定）；
+// plain 为明文 JSON：加密信封时是解密结果，否则就是 raw。
+func decodePayload(raw []byte, encryptKey string) (p callbackPayload, plain []byte, encrypted bool, err error) {
 	var env callbackPayload
 	if err = json.Unmarshal(raw, &env); err != nil {
 		return
 	}
 	if env.Encrypt == "" {
-		return env, false, nil
+		return env, raw, false, nil
 	}
 	dec, derr := feishuDecrypt(env.Encrypt, encryptKey)
 	if derr != nil {
-		return p, true, derr
+		return p, nil, true, derr
 	}
 	if err = json.Unmarshal([]byte(dec), &p); err != nil {
-		return p, true, err
+		return p, nil, true, err
 	}
-	return p, true, nil
+	return p, []byte(dec), true, nil
 }
 
 // tokenExtractor 返回 owner 路由的 token 提取器：解析按钮 token（加密时先用 encryptKey 解密），
@@ -135,7 +136,7 @@ func tokenExtractor(encryptKey string) func(*http.Request) string {
 		}
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, maxCallbackBody))
 		r.Body = io.NopCloser(bytes.NewReader(raw))
-		p, _, err := decodePayload(raw, encryptKey)
+		p, _, _, err := decodePayload(raw, encryptKey)
 		if err != nil {
 			return ""
 		}
@@ -166,7 +167,7 @@ func newCallbackHandler(w *waiters, encryptKey, identityType, selfNs string, for
 			http.Error(rw, "invalid signature", http.StatusUnauthorized)
 			return
 		}
-		p, encrypted, err := decodePayload(raw, encryptKey)
+		p, plain, encrypted, err := decodePayload(raw, encryptKey)
 		if err != nil {
 			// 含 encrypt 却解密失败 → 视为无效（密钥不符/伪造），不放行。
 			http.Error(rw, "bad request", http.StatusBadRequest)
@@ -186,7 +187,11 @@ func newCallbackHandler(w *waiters, encryptKey, identityType, selfNs string, for
 		if r.Header.Get(forwardedHeader) == "" {
 			if ns := p.value().Ns; ns != "" && ns != selfNs {
 				if t, ok := forwards[ns]; ok {
-					forwardToUpstream(rw, r, t.upstream, raw)
+					if t.mode == forwardModePlaintext {
+						forwardPlaintext(rw, ns, t.upstream, plain)
+					} else {
+						forwardToUpstream(rw, r, t.upstream, raw)
+					}
 					return
 				}
 			}
