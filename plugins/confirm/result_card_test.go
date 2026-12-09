@@ -125,13 +125,13 @@ func TestConfirmCardTemplateFailureFallsBack(t *testing.T) {
 }
 
 func TestBodyCarriesReason(t *testing.T) {
-	els := confirmBodyElements("k8s.kubectl", "k8s.level=write", "ou_x", `{}`, "写操作")
+	els := confirmBodyElements("k8s.kubectl", "k8s.level=write", "ou_x", `{}`, "", "写操作")
 	if !strings.Contains(fmt.Sprint(els), "写操作") {
 		t.Fatal("reason missing")
 	}
 	// 理由为空（含纯空白）时不留空行。
 	for _, reason := range []string{"", "  "} {
-		noReason := fmt.Sprint(confirmBodyElements("t", "r", "ou_x", `{}`, reason))
+		noReason := fmt.Sprint(confirmBodyElements("t", "r", "ou_x", `{}`, "", reason))
 		if strings.Contains(noReason, "理由") {
 			t.Fatalf("empty reason should be omitted: %s", noReason)
 		}
@@ -240,5 +240,80 @@ func TestCardCallbackResponse(t *testing.T) {
 		if !strings.Contains(content, tc.wantToast) {
 			t.Fatalf("toast 应含 %q: %s", tc.wantToast, b)
 		}
+	}
+}
+
+// 投影 Summary 非空时替换「参数」行，按钮 value 携带同一份 summary，params 仍保留兼容旧副本。
+func TestConfirmCardShowsSummary(t *testing.T) {
+	op := testOp()
+	op.Summary = "集群: bj（dev）\nkubectl delete pod x"
+	card := buildConfirmCard("tok", op, "")
+	s := string(mustMarshal(t, card))
+	if !strings.Contains(s, `"操作: 集群: bj（dev）\nkubectl delete pod x"`) || strings.Contains(s, `"参数: `) {
+		t.Fatalf("summary not shown: %s", s)
+	}
+	for _, v := range cardButtonValues(t, card) {
+		if v["summary"] != op.Summary || v["params"] == nil {
+			t.Fatalf("bad value: %v", v)
+		}
+	}
+}
+
+func TestConfirmCardWithoutSummaryShowsParams(t *testing.T) {
+	card := buildConfirmCard("tok", testOp(), "")
+	if s := string(mustMarshal(t, card)); !strings.Contains(s, `"参数: `) || strings.Contains(s, `"操作: `) {
+		t.Fatalf("want params row: %s", s)
+	}
+	for _, v := range cardButtonValues(t, card) {
+		if _, ok := v["summary"]; ok {
+			t.Fatalf("summary key must be absent: %v", v)
+		}
+	}
+}
+
+// Summary 原样展示：不走 paramsSummary 的脱敏。
+func TestConfirmCardSummaryNotRedacted(t *testing.T) {
+	op := testOp()
+	op.Summary = "kubectl create secret generic s --from-literal=password=AKLTabcdefgh1234"
+	s := string(mustMarshal(t, buildConfirmCard("tok", op, "")))
+	if !strings.Contains(s, "password=AKLTabcdefgh1234") || strings.Contains(s, redactedMask) {
+		t.Fatalf("summary must not be redacted: %s", s)
+	}
+}
+
+func TestConfirmCardSummaryTruncated(t *testing.T) {
+	op := testOp()
+	op.Summary = strings.Repeat("a", 2500)
+	want := strings.Repeat("a", feishuSummaryMax) + "…"
+	card := buildConfirmCard("tok", op, "")
+	if s := string(mustMarshal(t, card)); !strings.Contains(s, `"操作: `+want+`"`) {
+		t.Fatalf("summary not truncated to %d", feishuSummaryMax)
+	}
+	for _, v := range cardButtonValues(t, card) {
+		if v["summary"] != want {
+			t.Fatalf("value summary len=%d", len(v["summary"].(string)))
+		}
+	}
+}
+
+func TestDecidedCardKeepsSummary(t *testing.T) {
+	v := callbackValue{Tool: "t", Params: "{}", Summary: "kubectl get pods"}
+	if s := string(mustMarshal(t, buildDecidedCard("approved", v))); !strings.Contains(s, `"操作: kubectl get pods"`) {
+		t.Fatalf("summary lost: %s", s)
+	}
+}
+
+// 旧卡（value 无 summary）回调时仍按 params 重建。
+func TestDecidedCardWithoutSummaryUsesParams(t *testing.T) {
+	v := callbackValue{Tool: "t", Params: "{}"}
+	if s := string(mustMarshal(t, buildDecidedCard("approved", v))); !strings.Contains(s, `"参数: {}"`) {
+		t.Fatalf("want params row: %s", s)
+	}
+}
+
+func TestCallbackValueParsesSummary(t *testing.T) {
+	a := callbackAction{Value: json.RawMessage(`{"action":"approve","token":"t","summary":"s"}`)}
+	if v := a.parse(); v.Summary != "s" {
+		t.Fatalf("summary = %q", v.Summary)
 	}
 }

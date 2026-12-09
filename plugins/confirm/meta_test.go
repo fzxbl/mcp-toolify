@@ -92,7 +92,7 @@ func TestMetaDenyRule(t *testing.T) {
 func TestMetaOnErrorDeny(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
-	RegisterProjector("x.del", func(json.RawMessage) map[string]string { panic("boom") })
+	RegisterProjector("x.del", func(json.RawMessage) Projection { panic("boom") })
 	s := validSection(t)
 	s.OnError = "deny"
 	call := hot("ou_req")

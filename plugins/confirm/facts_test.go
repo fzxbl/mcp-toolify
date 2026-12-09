@@ -11,12 +11,12 @@ import (
 func TestFactsOverrideStaticLabels(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
-	RegisterProjector("x.del", func(json.RawMessage) map[string]string {
-		return map[string]string{"k8s.level": "read", "capability": "read"}
+	RegisterProjector("x.del", func(json.RawMessage) Projection {
+		return Projection{Labels: map[string]string{"k8s.level": "read", "capability": "read"}}
 	})
 	c := callWith("x.del", map[string]string{"capability": "write"})
 	c.Args = []byte(`{"a":1}`)
-	got, err := facts(c)
+	got, _, err := runtimeLabels(c)
 	if err != nil || got["capability"] != "read" || got["k8s.level"] != "read" {
 		t.Fatalf("got %v %v", got, err)
 	}
@@ -30,7 +30,7 @@ func TestFactsWithoutProjectorCopiesLabels(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
 	c := callWith("x.get", map[string]string{"risk": "low"})
-	got, err := facts(c)
+	got, _, err := runtimeLabels(c)
 	if err != nil || got["risk"] != "low" {
 		t.Fatalf("got %v %v", got, err)
 	}
@@ -43,8 +43,8 @@ func TestFactsWithoutProjectorCopiesLabels(t *testing.T) {
 func TestProjectorPanicBecomesError(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
-	RegisterProjector("x.del", func(json.RawMessage) map[string]string { panic("boom") })
-	_, err := facts(callWith("x.del", nil))
+	RegisterProjector("x.del", func(json.RawMessage) Projection { panic("boom") })
+	_, _, err := runtimeLabels(callWith("x.del", nil))
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("want panic error, got %v", err)
 	}
@@ -53,8 +53,8 @@ func TestProjectorPanicBecomesError(t *testing.T) {
 func TestProjectorNilMapBecomesError(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
-	RegisterProjector("x.del", func(json.RawMessage) map[string]string { return nil })
-	_, err := facts(callWith("x.del", nil))
+	RegisterProjector("x.del", func(json.RawMessage) Projection { return Projection{} })
+	_, _, err := runtimeLabels(callWith("x.del", nil))
 	if err == nil || !strings.Contains(err.Error(), "nil") {
 		t.Fatalf("want nil-map error, got %v", err)
 	}
@@ -89,8 +89,8 @@ func TestDenyRuleShortCircuitsWithoutCard(t *testing.T) {
 func TestDenyRuleUsesProjectedFacts(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
-	RegisterProjector("x.del", func(json.RawMessage) map[string]string {
-		return map[string]string{"k8s.whitelisted": "false"}
+	RegisterProjector("x.del", func(json.RawMessage) Projection {
+		return Projection{Labels: map[string]string{"k8s.whitelisted": "false"}}
 	})
 	s := validSection(t)
 	s.Confirm = []string{"risk=high"}
@@ -109,8 +109,8 @@ func TestDenyRuleUsesProjectedFacts(t *testing.T) {
 func TestProjectorFactsOverrideStaticForMatching(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
-	RegisterProjector("x.del", func(json.RawMessage) map[string]string {
-		return map[string]string{"risk": "low"}
+	RegisterProjector("x.del", func(json.RawMessage) Projection {
+		return Projection{Labels: map[string]string{"risk": "low"}}
 	})
 	// 静态 label 命中 risk=high，投影事实把它覆盖成 low，故不拦。
 	f := &fakeConfirmer{}
@@ -123,7 +123,7 @@ func TestProjectorFactsOverrideStaticForMatching(t *testing.T) {
 func TestProjectorPanicOnErrorDeny(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
-	RegisterProjector("x.del", func(json.RawMessage) map[string]string { panic("boom") })
+	RegisterProjector("x.del", func(json.RawMessage) Projection { panic("boom") })
 	s := validSection(t)
 	s.OnError = string(ActionDeny)
 	sec, err := s.normalize()
@@ -148,7 +148,7 @@ func TestProjectorPanicOnErrorDeny(t *testing.T) {
 func TestProjectorPanicOnErrorConfirmStillCards(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
-	RegisterProjector("x.del", func(json.RawMessage) map[string]string { panic("boom") })
+	RegisterProjector("x.del", func(json.RawMessage) Projection { panic("boom") })
 	s := validSection(t)
 	s.Rule = []Rule{{Action: ActionConfirm, When: "x", Reason: "占位"}}
 	sec, err := s.normalize()
@@ -171,7 +171,7 @@ func TestProjectorPanicOnErrorConfirmStillCards(t *testing.T) {
 func TestProjectorNilMapOnErrorDeny(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
-	RegisterProjector("x.del", func(json.RawMessage) map[string]string { return nil })
+	RegisterProjector("x.del", func(json.RawMessage) Projection { return Projection{} })
 	s := validSection(t)
 	s.OnError = string(ActionDeny)
 	sec, err := s.normalize()
@@ -191,7 +191,7 @@ func TestProjectorNilMapOnErrorDeny(t *testing.T) {
 func TestProjectorNilMapOnErrorConfirmStillCards(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
-	RegisterProjector("x.del", func(json.RawMessage) map[string]string { return nil })
+	RegisterProjector("x.del", func(json.RawMessage) Projection { return Projection{} })
 	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
 	_, _, next, evs := runMWWith(t, mwSection(t), f, hot("ou_req"), nil)
 	if next != 1 || f.calls != 1 {
@@ -259,5 +259,52 @@ func TestConfirmWithoutTitleFallsBackEmpty(t *testing.T) {
 	_, _, _, _ = runMW(t, f, hot("ou_req"), nil)
 	if f.op.Title != "" || f.op.Rule != "risk=high" || f.op.Reason == "" {
 		t.Fatalf("op %+v", f.op)
+	}
+}
+
+// 投影器给出的 Summary 要与调用期 label 一并取出。
+func TestRuntimeLabelsReturnsSummary(t *testing.T) {
+	ResetProjectorsForTest()
+	t.Cleanup(ResetProjectorsForTest)
+	RegisterProjector("x.del", func(json.RawMessage) Projection {
+		return Projection{Labels: map[string]string{"k8s.a": "1"}, Summary: "kubectl get pods"}
+	})
+	labels, summary, err := runtimeLabels(callWith("x.del", nil))
+	if err != nil || summary != "kubectl get pods" || labels["k8s.a"] != "1" {
+		t.Fatalf("labels=%v summary=%q err=%v", labels, summary, err)
+	}
+}
+
+// Labels 为 nil 视为投影失败：Summary 一并丢弃，不能展示一段判定失败调用的文本。
+func TestRuntimeLabelsNilLabelsDropsSummary(t *testing.T) {
+	ResetProjectorsForTest()
+	t.Cleanup(ResetProjectorsForTest)
+	RegisterProjector("x.del", func(json.RawMessage) Projection { return Projection{Summary: "x"} })
+	_, summary, err := runtimeLabels(callWith("x.del", nil))
+	if err == nil || summary != "" {
+		t.Fatalf("summary=%q err=%v", summary, err)
+	}
+}
+
+// 命中 confirm 规则时，投影 Summary 要进 Operation，供发卡使用。
+func TestConfirmRulePassesSummaryToOperation(t *testing.T) {
+	ResetProjectorsForTest()
+	t.Cleanup(ResetProjectorsForTest)
+	RegisterProjector("x.del", func(json.RawMessage) Projection {
+		return Projection{Labels: map[string]string{"k8s.level": "write"}, Summary: "kubectl get pods"}
+	})
+	s := validSection(t)
+	s.Confirm = []string{"risk=high"}
+	s.Rule = []Rule{{Action: ActionConfirm, When: "k8s.level=write", Reason: "写操作"}}
+	sec, err := s.normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	call := hot("ou_req")
+	call.Tool = "x.del"
+	_, _, next, _ := runMWWith(t, sec, f, call, nil)
+	if next != 1 || f.calls != 1 || f.op.Summary != "kubectl get pods" {
+		t.Fatalf("next=%d confirm=%d op=%+v", next, f.calls, f.op)
 	}
 }

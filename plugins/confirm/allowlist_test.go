@@ -113,7 +113,7 @@ func TestAllowlistNoIdentityKeepsOldMessage(t *testing.T) {
 func TestAllowlistAppliesToOnErrorConfirm(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
-	RegisterProjector("x.del", func(json.RawMessage) map[string]string { panic("boom") })
+	RegisterProjector("x.del", func(json.RawMessage) Projection { panic("boom") })
 	sec := allowSection(t, "ou_boss", func(s *Section) {
 		s.Rule = []Rule{{Action: ActionConfirm, When: "x", Reason: "占位"}}
 	})

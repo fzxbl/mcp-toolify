@@ -23,7 +23,9 @@ import (
 const (
 	feishuDefaultBaseURL   = "https://open.feishu.cn"
 	feishuParamsSummaryMax = 500
-	redactedMask           = "***"
+	// feishuSummaryMax 是投影展示文本的字节上限；展示与按钮 value 共用同一份截断结果。
+	feishuSummaryMax = 2000
+	redactedMask     = "***"
 )
 
 // Operation 描述待确认的一次工具调用。
@@ -33,6 +35,8 @@ type Operation struct {
 	Params                                    json.RawMessage
 	// Rule 是命中的规则原文，Reason 是命中原因，Title 是渲染后的卡片标题；投影失败走兜底时 Rule 为空。
 	Rule, Reason, Title string
+	// Summary 是投影器给出的卡片展示文本，非空时替换「参数」行；投影失败或未提供时为空。
+	Summary string
 }
 
 // feishuClient 是仅依赖标准库的最小飞书客户端，缓存 tenant_access_token。
@@ -217,24 +221,33 @@ func cardHeader(template, title string) map[string]interface{} {
 	}
 }
 
-// confirmBodyElements 渲染操作详情（工具/命中规则/发起人 + 可选理由 + 参数），发卡与结果卡共用，保证点击后卡片内容不变。
+// clipSummary 去空白并截断投影展示文本，正文与按钮 value 共用，保证两处一致。不做脱敏。
+func clipSummary(s string) string { return truncateBytes(strings.TrimSpace(s), feishuSummaryMax) }
+
+// confirmBodyElements 渲染操作详情（工具/命中规则/发起人 + 可选理由 + 操作或参数），发卡与结果卡共用，保证点击后卡片内容不变。
+// summary 非空时展示「操作: <summary>」（投影器给出的原文，不脱敏），否则展示「参数: <params>」（入参 JSON 脱敏摘要）。
 // 理由非空时在参数前插一行「理由」，空则整行省略。理由取自运维配置原文、不走模板，
 // 落在 lark_md 里，其中的 markdown 字符会被解析；若日后 reason 也支持模板，需在此转义。
-// 参数摘要用 plain_text，避免模型可控的入参注入 lark_md/@ 标记误导审批人。
-func confirmBodyElements(tool, rule, requester, params, reason string) []interface{} {
+// 操作/参数行用 plain_text，避免入参里的 lark_md/@ 标记被解析。
+func confirmBodyElements(tool, rule, requester, params, summary, reason string) []interface{} {
 	var b strings.Builder
 	fmt.Fprintf(&b, "**工具**: %s\n**命中规则**: %s\n**发起人**: %s", tool, rule, requester)
 	if r := clipReason(reason); r != "" {
 		fmt.Fprintf(&b, "\n**理由：** %s", r)
 	}
+	detail := "参数: " + params
+	if summary != "" {
+		detail = "操作: " + summary
+	}
 	return []interface{}{
 		map[string]interface{}{"tag": "div", "text": map[string]interface{}{"tag": "lark_md", "content": b.String()}},
-		map[string]interface{}{"tag": "div", "text": map[string]interface{}{"tag": "plain_text", "content": "参数: " + params}},
+		map[string]interface{}{"tag": "div", "text": map[string]interface{}{"tag": "plain_text", "content": detail}},
 	}
 }
 
 func buildConfirmCard(token string, op Operation, ns string) map[string]interface{} {
 	params := paramsSummary(op.Params)
+	summary := clipSummary(op.Summary)
 	button := func(text, typ, choice string) map[string]interface{} {
 		value := map[string]interface{}{
 			"token": token, "action": choice,
@@ -247,6 +260,9 @@ func buildConfirmCard(token string, op Operation, ns string) map[string]interfac
 		if ttl := clipTitle(op.Title); ttl != "" {
 			value["title"] = ttl
 		}
+		if summary != "" {
+			value["summary"] = summary // params 仍保留：滚动升级期间旧副本只认 params
+		}
 		if ns != "" {
 			value["ns"] = ns // 供回调按 ns 路由到发卡 Pod；为空时与旧卡字节一致
 		}
@@ -258,7 +274,7 @@ func buildConfirmCard(token string, op Operation, ns string) map[string]interfac
 			"value": value,
 		}
 	}
-	els := append(confirmBodyElements(op.Tool, op.MatchedSelector, op.Requester, params, op.Reason),
+	els := append(confirmBodyElements(op.Tool, op.MatchedSelector, op.Requester, params, summary, op.Reason),
 		map[string]interface{}{"tag": "action", "actions": []interface{}{
 			button("同意", "primary", "approve"),
 			button("拒绝", "danger", "reject"),
@@ -348,8 +364,8 @@ func buildDecidedCard(kind string, v callbackValue) map[string]interface{} {
 		m = resultMeta["expired"]
 	}
 	var els []interface{}
-	if v.Tool != "" || v.Requester != "" || v.Params != "" || v.Reason != "" {
-		els = append(els, confirmBodyElements(v.Tool, v.Rule, v.Requester, v.Params, v.Reason)...)
+	if v.Tool != "" || v.Requester != "" || v.Params != "" || v.Summary != "" || v.Reason != "" {
+		els = append(els, confirmBodyElements(v.Tool, v.Rule, v.Requester, v.Params, v.Summary, v.Reason)...)
 	}
 	// 状态用一个「禁用、占满整行」的按钮呈现（比纯文字更显眼）；disabled 不可点，且不带 value，
 	// 即便某些客户端忽略 disabled 被点到，也无 token、不触发任何决策。
