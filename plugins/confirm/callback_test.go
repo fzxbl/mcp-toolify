@@ -286,7 +286,7 @@ func newUpstream(t *testing.T, resp string) *upstreamProbe {
 	return u
 }
 
-func fwdHandler(selfNs string, fw map[string]string) http.Handler {
+func fwdHandler(selfNs string, fw map[string]forwardTarget) http.Handler {
 	return newCallbackHandler(newWaiters(), testKey, "open_id", selfNs, fw)
 }
 
@@ -295,7 +295,7 @@ func TestCallback_ForwardsMatchingNs(t *testing.T) {
 	r := encReq(t, nsEvent("vecli"), testKey)
 	raw, _ := io.ReadAll(r.Body)
 	r.Body = io.NopCloser(strings.NewReader(string(raw)))
-	h := fwdHandler("self", map[string]string{"vecli": up.srv.URL + "/vecli/cb"})
+	h := fwdHandler("self", map[string]forwardTarget{"vecli": {upstream: up.srv.URL + "/vecli/cb", mode: forwardModeRaw}})
 	rec := run(h, r)
 	if rec.Body.String() != `{"from":"upstream"}` {
 		t.Fatalf("resp=%q", rec.Body.String())
@@ -320,7 +320,7 @@ func TestCallback_UpstreamDown_5xx(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	addr := dead.URL
 	dead.Close()
-	rec := run(fwdHandler("self", map[string]string{"vecli": addr}), encReq(t, nsEvent("vecli"), testKey))
+	rec := run(fwdHandler("self", map[string]forwardTarget{"vecli": {upstream: addr, mode: forwardModeRaw}}), encReq(t, nsEvent("vecli"), testKey))
 	if rec.Code < 500 {
 		t.Fatalf("code=%d", rec.Code)
 	}
@@ -333,7 +333,7 @@ func TestCallback_LoopGuard_Local(t *testing.T) {
 	up := newUpstream(t, "x")
 	r := encReq(t, nsEvent("vecli"), testKey)
 	r.Header.Set("X-Confirm-Forwarded", "1")
-	rec := run(fwdHandler("self", map[string]string{"vecli": up.srv.URL}), r)
+	rec := run(fwdHandler("self", map[string]forwardTarget{"vecli": {upstream: up.srv.URL, mode: forwardModeRaw}}), r)
 	if up.hits != 0 {
 		t.Fatal("forwarded despite loop guard")
 	}
@@ -345,7 +345,7 @@ func TestCallback_LoopGuard_Local(t *testing.T) {
 func TestCallback_UrlVerification_NotForwarded(t *testing.T) {
 	up := newUpstream(t, "x")
 	body := `{"type":"url_verification","challenge":"abc"}`
-	rec := run(fwdHandler("self", map[string]string{"vecli": up.srv.URL}), signedReq(body, testKey))
+	rec := run(fwdHandler("self", map[string]forwardTarget{"vecli": {upstream: up.srv.URL, mode: forwardModeRaw}}), signedReq(body, testKey))
 	if up.hits != 0 || !strings.Contains(rec.Body.String(), `"challenge":"abc"`) {
 		t.Fatalf("hits=%d body=%s", up.hits, rec.Body.String())
 	}
@@ -353,7 +353,7 @@ func TestCallback_UrlVerification_NotForwarded(t *testing.T) {
 
 func TestCallback_UnknownNs_Local(t *testing.T) {
 	up := newUpstream(t, "x")
-	rec := run(fwdHandler("self", map[string]string{"vecli": up.srv.URL}), encReq(t, nsEvent("other"), testKey))
+	rec := run(fwdHandler("self", map[string]forwardTarget{"vecli": {upstream: up.srv.URL, mode: forwardModeRaw}}), encReq(t, nsEvent("other"), testKey))
 	if up.hits != 0 || rec.Code != 200 {
 		t.Fatalf("hits=%d code=%d", up.hits, rec.Code)
 	}
@@ -361,7 +361,7 @@ func TestCallback_UnknownNs_Local(t *testing.T) {
 
 func TestCallback_SelfNs_Local(t *testing.T) {
 	up := newUpstream(t, "x")
-	rec := run(fwdHandler("vecli", map[string]string{"vecli": up.srv.URL}), encReq(t, nsEvent("vecli"), testKey))
+	rec := run(fwdHandler("vecli", map[string]forwardTarget{"vecli": {upstream: up.srv.URL, mode: forwardModeRaw}}), encReq(t, nsEvent("vecli"), testKey))
 	if up.hits != 0 || rec.Code != 200 {
 		t.Fatalf("hits=%d code=%d", up.hits, rec.Code)
 	}

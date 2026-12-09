@@ -149,7 +149,7 @@ func TestNormalize_NsAndForward_OK(t *testing.T) {
 	if got.ns != "sre-mcp" {
 		t.Fatalf("ns = %q", got.ns)
 	}
-	if got.forwards["vecli"] != "http://127.0.0.1:8888/feishu/callback" || len(got.forwards) != 2 {
+	if got.forwards["vecli"].upstream != "http://127.0.0.1:8888/feishu/callback" || got.forwards["vecli"].mode != "raw" || len(got.forwards) != 2 {
 		t.Fatalf("forwards = %v", got.forwards)
 	}
 }
@@ -217,6 +217,11 @@ ns = "self"
 [[confirm.forward]]
 ns = "vecli"
 upstream = "http://ve-cli.svc:8080/confirm/callback"
+
+[[confirm.forward]]
+ns = "dsh"
+upstream = "http://a.svc:3090/cb"
+mode = "plaintext"
 `
 	var cfg Config
 	md, err := toml.Decode(src, &cfg)
@@ -230,7 +235,10 @@ upstream = "http://ve-cli.svc:8080/confirm/callback"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := sec.forwards["vecli"]; got != "http://ve-cli.svc:8080/confirm/callback" {
+	if got := sec.forwards["vecli"]; got.upstream != "http://ve-cli.svc:8080/confirm/callback" {
+		t.Fatalf("forwards=%v", sec.forwards)
+	}
+	if sec.forwards["dsh"].mode != "plaintext" {
 		t.Fatalf("forwards=%v", sec.forwards)
 	}
 }
@@ -471,5 +479,31 @@ allow_requesters_env = "CF_ALLOW"
 	sec := mustNormalize(t, cfg.Confirm)
 	if !sec.requesterAllowed("ou_a") || sec.requesterAllowed("ou_b") {
 		t.Fatalf("allowlist=%v", sec.allowlist)
+	}
+}
+
+func TestNormalize_ForwardMode(t *testing.T) {
+	cases := []struct{ in, want string }{{"", "raw"}, {"raw", "raw"}, {" plaintext ", "plaintext"}}
+	for _, c := range cases {
+		s := validSection(t)
+		s.Ns = "sre-mcp"
+		s.Forward = []ForwardRule{{Ns: "dsh", Upstream: "http://a.svc:3090/feishu/card-callback", Mode: c.in}}
+		got, err := s.normalize()
+		if err != nil {
+			t.Fatalf("mode %q: %v", c.in, err)
+		}
+		if got.forwards["dsh"].mode != c.want || got.forwards["dsh"].upstream != "http://a.svc:3090/feishu/card-callback" {
+			t.Fatalf("mode %q: forwards=%+v", c.in, got.forwards)
+		}
+	}
+}
+
+func TestNormalize_ForwardBadMode_Err(t *testing.T) {
+	s := validSection(t)
+	s.Ns = "sre-mcp"
+	s.Forward = []ForwardRule{{Ns: "dsh", Upstream: "http://a.svc:3090/cb", Mode: "clear"}}
+	_, err := s.normalize()
+	if err == nil || !strings.Contains(err.Error(), "dsh") || !strings.Contains(err.Error(), "clear") {
+		t.Fatalf("err=%v", err)
 	}
 }
