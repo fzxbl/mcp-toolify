@@ -72,6 +72,7 @@ denial; allowed and unmatched calls write nothing.
 | `whitelist.cause` | `no_identity` / `not_in_list` |
 
 - audit must be installed before whitelist (outer) to see these keys.
+- audit caps each value at 256 bytes, so a very long selector in `whitelist.matched` gets truncated.
 - Go code can use the exported constants, e.g. `whitelist.MetaCause`.
 - Nothing is logged per request; the startup log shows the selectors and the list size, never the list.
 

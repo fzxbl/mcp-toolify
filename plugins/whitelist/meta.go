@@ -7,6 +7,7 @@ import "github.com/fzxbl/mcp-toolify/runtime"
 // denied_by / deny_reason（audit 记为 Event.DeniedBy / Event.DenyReason）。
 //
 // 「插件名.」前缀避免撞名。读取方可以 import 本包拿常量，也可以按字符串约定读。
+// audit 对单值限 256 字节，超长的 selector 原文（whitelist.matched）会在 audit 侧被截断。
 const (
 	MetaDecision = "whitelist.decision" // 固定 denied
 	MetaMatched  = "whitelist.matched"  // 首个命中的 selector 原文
