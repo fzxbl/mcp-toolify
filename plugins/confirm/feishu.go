@@ -33,6 +33,8 @@ type Operation struct {
 	Params                                    json.RawMessage
 	// Rule 是命中的规则原文，Reason 是命中原因，Title 是渲染后的卡片标题；投影失败走兜底时 Rule 为空。
 	Rule, Reason, Title string
+	// Summary 是投影器给出的卡片展示文本，非空时替换「参数」行；投影失败或未提供时为空。
+	Summary string
 }
 
 // feishuClient 是仅依赖标准库的最小飞书客户端，缓存 tenant_access_token。

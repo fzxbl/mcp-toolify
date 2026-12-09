@@ -79,7 +79,7 @@ func denyEvent(call *runtime.Call, emit func(confirmEvent), ev confirmEvent, by,
 	return runtime.DenyResult(call, Name, reason)
 }
 
-// middleware 返回确认闸门：先合并静态 label 与投影事实，再按规则表求值。
+// middleware 返回确认闸门：先合并静态 label 与调用期 label，再按规则表求值。
 // deny 命中直接拒绝；确认命中发卡；投影失败按 on_error 兜底（deny 拒绝，confirm 仍发卡并说明原因）。
 // 发卡前若启用了白名单，发起人不在名单内直接拒绝。
 //
@@ -94,7 +94,7 @@ func middleware(sec Section, c Confirmer, emitLog func(confirmEvent)) runtime.Mi
 				writeMeta(call, ev)
 				emitLog(ev)
 			}
-			labels, ferr := facts(call)
+			labels, summary, ferr := runtimeLabels(call)
 			var hit *compiledRule
 			if ferr == nil {
 				hit, _ = sec.matchRules(labels)
@@ -151,6 +151,7 @@ func middleware(sec Section, c Confirmer, emitLog func(confirmEvent)) runtime.Mi
 				Rule:            ev.Rule,
 				Reason:          reason,
 				Title:           title,
+				Summary:         summary,
 			}
 			d, err := c.Confirm(ctx, op)
 			ev.Token, ev.Operator, ev.Decision, ev.DecidedAt = d.Token, d.Operator, d.Kind, d.DecidedAt

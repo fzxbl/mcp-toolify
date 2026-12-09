@@ -106,11 +106,11 @@ func withTools(names ...string) runtime.Registrar {
 func TestRegisterProjectorRoundTrip(t *testing.T) {
 	ResetProjectorsForTest()
 	defer ResetProjectorsForTest()
-	RegisterProjector("k8s.kubectl", func(json.RawMessage) map[string]string {
-		return map[string]string{"k8s.level": "write"}
+	RegisterProjector("k8s.kubectl", func(json.RawMessage) Projection {
+		return Projection{Labels: map[string]string{"k8s.level": "write"}}
 	})
 	p, ok := LookupProjector("k8s.kubectl")
-	if !ok || p(json.RawMessage(`{}`))["k8s.level"] != "write" {
+	if !ok || p(json.RawMessage(`{}`)).Labels["k8s.level"] != "write" {
 		t.Fatal("projector not stored")
 	}
 }
@@ -118,14 +118,14 @@ func TestRegisterProjectorRoundTrip(t *testing.T) {
 func TestRegisterProjectorOverwritesSameName(t *testing.T) {
 	ResetProjectorsForTest()
 	defer ResetProjectorsForTest()
-	RegisterProjector("k8s.kubectl", func(json.RawMessage) map[string]string {
-		return map[string]string{"v": "first"}
+	RegisterProjector("k8s.kubectl", func(json.RawMessage) Projection {
+		return Projection{Labels: map[string]string{"v": "first"}}
 	})
-	RegisterProjector("k8s.kubectl", func(json.RawMessage) map[string]string {
-		return map[string]string{"v": "second"}
+	RegisterProjector("k8s.kubectl", func(json.RawMessage) Projection {
+		return Projection{Labels: map[string]string{"v": "second"}}
 	})
 	p, ok := LookupProjector("k8s.kubectl")
-	if !ok || p(nil)["v"] != "second" {
+	if !ok || p(nil).Labels["v"] != "second" {
 		t.Fatalf("同名注册应后者覆盖前者, got %v", p(nil))
 	}
 }
@@ -141,7 +141,7 @@ func TestLookupProjectorMissing(t *testing.T) {
 func TestOnBuildRejectsDanglingProjector(t *testing.T) {
 	ResetProjectorsForTest()
 	defer ResetProjectorsForTest()
-	RegisterProjector("nope.missing", func(json.RawMessage) map[string]string { return nil })
+	RegisterProjector("nope.missing", func(json.RawMessage) Projection { return Projection{} })
 	r := newTestRegistry(t, nil)
 	h, routes, err := r.Handlers()
 	if !errors.Is(err, ErrDanglingProjector) {
@@ -179,8 +179,8 @@ func TestProjectorRegistryConcurrent(t *testing.T) {
 		name := fmt.Sprintf("tool.%02d", i)
 		go func() {
 			defer wg.Done()
-			RegisterProjector(name, func(json.RawMessage) map[string]string {
-				return map[string]string{"k8s.level": "write"}
+			RegisterProjector(name, func(json.RawMessage) Projection {
+				return Projection{Labels: map[string]string{"k8s.level": "write"}}
 			})
 		}()
 		go func() {
@@ -200,8 +200,8 @@ func TestProjectorRegistryConcurrent(t *testing.T) {
 func TestOnBuildAcceptsRegisteredProjector(t *testing.T) {
 	ResetProjectorsForTest()
 	defer ResetProjectorsForTest()
-	RegisterProjector("demo.read", func(json.RawMessage) map[string]string {
-		return map[string]string{"k8s.level": "read"}
+	RegisterProjector("demo.read", func(json.RawMessage) Projection {
+		return Projection{Labels: map[string]string{"k8s.level": "read"}}
 	})
 	r := newTestRegistry(t, withTools("demo.read"))
 	if _, _, err := r.Handlers(); err != nil {
@@ -223,7 +223,7 @@ card_encrypt_key_env = "CF_KEY"
 `)
 	t.Setenv("CF_SECRET", "s")
 	t.Setenv("CF_KEY", "k")
-	RegisterProjector("demo.read", func(json.RawMessage) map[string]string { return nil })
+	RegisterProjector("demo.read", func(json.RawMessage) Projection { return Projection{} })
 
 	r := runtime.New(runtime.Config{ConfigPath: path, Logger: rec}, withTools("demo.read"))
 	if err := Install(r); err != nil {
