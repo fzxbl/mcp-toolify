@@ -51,7 +51,7 @@ type Section struct {
 	Timeout string `toml:"timeout"`
 	// Ns 是本实例的命名空间标签，写入卡片回调 value，用于多实例回调路由；省略即旧的单实例行为。
 	Ns string `toml:"ns"`
-	// Forward 是转发表：回调卡片携带的 ns 属于其它服务时，反代到对应 upstream。
+	// Forward 是转发表：回调卡片携带的 ns 属于其它服务时，转发到对应 upstream（转发方式见 ForwardRule.Mode）。
 	Forward []ForwardRule `toml:"forward"`
 	// AllowRequestersEnv 是存放发起人白名单的环境变量名，值为逗号分隔的 ID（类型同 identity_type）。
 	// 省略即不启用；配了但变量未设置则启动失败；变量为空表示名单为空，走到发卡的调用全部拒绝。
@@ -68,7 +68,7 @@ type Section struct {
 	identityType  string
 	timeout       time.Duration
 	ns            string
-	forwards      map[string]string // ns -> upstream
+	forwards      map[string]forwardTarget // ns -> 转发目标
 	// allowlist 为 nil 表示白名单未启用；非 nil（可能为空）表示启用，只有集合内的发起人能走到发卡。
 	allowlist map[string]struct{}
 }
@@ -100,6 +100,19 @@ type compiledRule struct {
 type ForwardRule struct {
 	Ns       string `toml:"ns"`
 	Upstream string `toml:"upstream"`
+	// Mode 是转发方式：raw（默认，原样反代）| plaintext。
+	Mode string `toml:"mode"`
+}
+
+const (
+	forwardModeRaw       = "raw"
+	forwardModePlaintext = "plaintext"
+)
+
+// forwardTarget 是 normalize 后的转发目标；mode 只会是 forwardModeRaw 或 forwardModePlaintext。
+type forwardTarget struct {
+	upstream string
+	mode     string
 }
 
 const (
@@ -217,7 +230,7 @@ func (s Section) normalize() (Section, error) {
 	}
 
 	s.ns = strings.TrimSpace(s.Ns)
-	s.forwards = make(map[string]string, len(s.Forward))
+	s.forwards = make(map[string]forwardTarget, len(s.Forward))
 	for i, r := range s.Forward {
 		ns := strings.TrimSpace(r.Ns)
 		if ns == "" {
@@ -236,7 +249,14 @@ func (s Section) normalize() (Section, error) {
 		if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return s, fmt.Errorf("confirm: forward ns %q 的 upstream %q 非法，须为带主机的 http(s) URL", ns, r.Upstream)
 		}
-		s.forwards[ns] = r.Upstream
+		mode := strings.TrimSpace(r.Mode)
+		if mode == "" {
+			mode = forwardModeRaw
+		}
+		if mode != forwardModeRaw && mode != forwardModePlaintext {
+			return s, fmt.Errorf("confirm: forward ns %q 的 mode %q 非法，须为 raw 或 plaintext", ns, r.Mode)
+		}
+		s.forwards[ns] = forwardTarget{upstream: r.Upstream, mode: mode}
 	}
 
 	// 白名单要区分「变量未设置」（多半是名字拼错，启动失败）与「设置为空」（名单为空，全部拒绝），

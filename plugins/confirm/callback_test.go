@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const testKey = "enc-key"
@@ -286,7 +287,7 @@ func newUpstream(t *testing.T, resp string) *upstreamProbe {
 	return u
 }
 
-func fwdHandler(selfNs string, fw map[string]string) http.Handler {
+func fwdHandler(selfNs string, fw map[string]forwardTarget) http.Handler {
 	return newCallbackHandler(newWaiters(), testKey, "open_id", selfNs, fw)
 }
 
@@ -295,7 +296,7 @@ func TestCallback_ForwardsMatchingNs(t *testing.T) {
 	r := encReq(t, nsEvent("vecli"), testKey)
 	raw, _ := io.ReadAll(r.Body)
 	r.Body = io.NopCloser(strings.NewReader(string(raw)))
-	h := fwdHandler("self", map[string]string{"vecli": up.srv.URL + "/vecli/cb"})
+	h := fwdHandler("self", map[string]forwardTarget{"vecli": {upstream: up.srv.URL + "/vecli/cb", mode: forwardModeRaw}})
 	rec := run(h, r)
 	if rec.Body.String() != `{"from":"upstream"}` {
 		t.Fatalf("resp=%q", rec.Body.String())
@@ -320,7 +321,7 @@ func TestCallback_UpstreamDown_5xx(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	addr := dead.URL
 	dead.Close()
-	rec := run(fwdHandler("self", map[string]string{"vecli": addr}), encReq(t, nsEvent("vecli"), testKey))
+	rec := run(fwdHandler("self", map[string]forwardTarget{"vecli": {upstream: addr, mode: forwardModeRaw}}), encReq(t, nsEvent("vecli"), testKey))
 	if rec.Code < 500 {
 		t.Fatalf("code=%d", rec.Code)
 	}
@@ -333,7 +334,7 @@ func TestCallback_LoopGuard_Local(t *testing.T) {
 	up := newUpstream(t, "x")
 	r := encReq(t, nsEvent("vecli"), testKey)
 	r.Header.Set("X-Confirm-Forwarded", "1")
-	rec := run(fwdHandler("self", map[string]string{"vecli": up.srv.URL}), r)
+	rec := run(fwdHandler("self", map[string]forwardTarget{"vecli": {upstream: up.srv.URL, mode: forwardModeRaw}}), r)
 	if up.hits != 0 {
 		t.Fatal("forwarded despite loop guard")
 	}
@@ -345,7 +346,7 @@ func TestCallback_LoopGuard_Local(t *testing.T) {
 func TestCallback_UrlVerification_NotForwarded(t *testing.T) {
 	up := newUpstream(t, "x")
 	body := `{"type":"url_verification","challenge":"abc"}`
-	rec := run(fwdHandler("self", map[string]string{"vecli": up.srv.URL}), signedReq(body, testKey))
+	rec := run(fwdHandler("self", map[string]forwardTarget{"vecli": {upstream: up.srv.URL, mode: forwardModeRaw}}), signedReq(body, testKey))
 	if up.hits != 0 || !strings.Contains(rec.Body.String(), `"challenge":"abc"`) {
 		t.Fatalf("hits=%d body=%s", up.hits, rec.Body.String())
 	}
@@ -353,7 +354,7 @@ func TestCallback_UrlVerification_NotForwarded(t *testing.T) {
 
 func TestCallback_UnknownNs_Local(t *testing.T) {
 	up := newUpstream(t, "x")
-	rec := run(fwdHandler("self", map[string]string{"vecli": up.srv.URL}), encReq(t, nsEvent("other"), testKey))
+	rec := run(fwdHandler("self", map[string]forwardTarget{"vecli": {upstream: up.srv.URL, mode: forwardModeRaw}}), encReq(t, nsEvent("other"), testKey))
 	if up.hits != 0 || rec.Code != 200 {
 		t.Fatalf("hits=%d code=%d", up.hits, rec.Code)
 	}
@@ -361,8 +362,132 @@ func TestCallback_UnknownNs_Local(t *testing.T) {
 
 func TestCallback_SelfNs_Local(t *testing.T) {
 	up := newUpstream(t, "x")
-	rec := run(fwdHandler("vecli", map[string]string{"vecli": up.srv.URL}), encReq(t, nsEvent("vecli"), testKey))
+	rec := run(fwdHandler("vecli", map[string]forwardTarget{"vecli": {upstream: up.srv.URL, mode: forwardModeRaw}}), encReq(t, nsEvent("vecli"), testKey))
 	if up.hits != 0 || rec.Code != 200 {
 		t.Fatalf("hits=%d code=%d", up.hits, rec.Code)
+	}
+}
+
+func ptFw(url string) map[string]forwardTarget {
+	return map[string]forwardTarget{"dsh": {upstream: url, mode: forwardModePlaintext}}
+}
+
+// dsh 按钮的真实形状：没有 action/token，只有 dshstop + ns
+func dshStopEvent() string {
+	return `{"schema":"2.0","header":{"event_type":"card.action.trigger","app_id":"cli_x"},` +
+		`"event":{"operator":{"open_id":"u1"},"action":{"tag":"button","value":{"dshstop":"oc_1","ns":"dsh"}}}}`
+}
+
+func TestCallback_Plaintext_DshShapeValue(t *testing.T) {
+	resp := `{"toast":{"type":"info","content":"已请求停止，稍等这一轮收尾"}}`
+	up := newUpstream(t, resp)
+	rec := run(fwdHandler("sre-mcp", ptFw(up.srv.URL+"/feishu/card-callback")), encReq(t, dshStopEvent(), testKey))
+	if atomic.LoadInt32(&up.hits) != 1 {
+		t.Fatalf("hits=%d", up.hits)
+	}
+	if up.body != dshStopEvent() {
+		t.Fatalf("body=%q", up.body)
+	}
+	if up.path != "/feishu/card-callback" {
+		t.Fatalf("path=%q", up.path)
+	}
+	if up.hdr.Get("Content-Type") != "application/json" || up.hdr.Get("X-Confirm-Forwarded") != "1" {
+		t.Fatalf("hdr=%v", up.hdr)
+	}
+	for _, k := range []string{"X-Lark-Signature", "X-Lark-Request-Timestamp", "X-Lark-Request-Nonce"} {
+		if up.hdr.Get(k) != "" {
+			t.Fatalf("leaked header %s=%q", k, up.hdr.Get(k))
+		}
+	}
+	if rec.Code != 200 || rec.Body.String() != resp {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestCallback_Plaintext_SignedUnencrypted(t *testing.T) {
+	up := newUpstream(t, `{}`)
+	rec := run(fwdHandler("sre-mcp", ptFw(up.srv.URL)), signedReq(dshStopEvent(), testKey))
+	if atomic.LoadInt32(&up.hits) != 1 || up.body != dshStopEvent() || rec.Code != 200 {
+		t.Fatalf("hits=%d body=%q code=%d", up.hits, up.body, rec.Code)
+	}
+}
+
+func TestCallback_Plaintext_UpstreamDown_Toast(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	addr := dead.URL
+	dead.Close()
+	rec := run(fwdHandler("sre-mcp", ptFw(addr)), encReq(t, dshStopEvent(), testKey))
+	if rec.Code != 200 || rec.Body.String() != forwardFailedToast {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), addr) {
+		t.Fatal("leaks upstream")
+	}
+}
+
+func TestCallback_Plaintext_Upstream5xx_Toast(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		http.Error(rw, "boom", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	rec := run(fwdHandler("sre-mcp", ptFw(srv.URL)), encReq(t, dshStopEvent(), testKey))
+	if rec.Code != 200 || rec.Body.String() != forwardFailedToast {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestCallback_Plaintext_UpstreamSlow_Toast(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		select {
+		case <-release:
+		case <-time.After(4 * time.Second):
+		}
+	}))
+	t.Cleanup(func() { close(release); srv.Close() })
+	start := time.Now()
+	rec := run(fwdHandler("sre-mcp", ptFw(srv.URL)), encReq(t, dshStopEvent(), testKey))
+	if el := time.Since(start); el >= 3*time.Second {
+		t.Fatalf("elapsed %v", el)
+	}
+	if rec.Code != 200 || rec.Body.String() != forwardFailedToast {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestCallback_Plaintext_NotForwarded(t *testing.T) {
+	cases := []struct {
+		name     string
+		req      func() *http.Request
+		wantCode int
+		wantBody string
+	}{
+		{"bad signature", func() *http.Request {
+			r := signedReq(dshStopEvent(), testKey)
+			r.Header.Set("X-Lark-Signature", "deadbeef")
+			return r
+		}, 401, ""},
+		{"garbage encrypt", func() *http.Request { return signedReq(`{"encrypt":"garbage"}`, testKey) }, 400, ""},
+		{"unauthenticated", func() *http.Request { return unsignedReq(dshStopEvent()) }, 400, ""},
+		{"url_verification", func() *http.Request {
+			return signedReq(`{"type":"url_verification","challenge":"abc"}`, testKey)
+		}, 200, `"challenge":"abc"`},
+		{"loop guard", func() *http.Request {
+			r := encReq(t, dshStopEvent(), testKey)
+			r.Header.Set("X-Confirm-Forwarded", "1")
+			return r
+		}, 400, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			up := newUpstream(t, "x")
+			rec := run(fwdHandler("sre-mcp", ptFw(up.srv.URL)), c.req())
+			if atomic.LoadInt32(&up.hits) != 0 {
+				t.Fatal("forwarded")
+			}
+			if rec.Code != c.wantCode || !strings.Contains(rec.Body.String(), c.wantBody) {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+		})
 	}
 }
