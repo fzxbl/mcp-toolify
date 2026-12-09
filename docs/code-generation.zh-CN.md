@@ -35,7 +35,7 @@
 //
 // param: id — 对象 ID
 // mcp:tool
-// mcp:name=objects.lookup
+// mcp:name=objects__lookup
 // mcp:labels=capability=read,risk=none
 func Lookup(id string) (Object, error) { /* ... */ }
 ```
@@ -46,8 +46,8 @@ func Lookup(id string) (Object, error) { /* ... */ }
 
 ## 工具元数据和输入 Schema
 
-默认工具名是 `<包名>.<函数名 snake_case>`，例如 `greeter.Greet` 生成
-`greeter.greet`。显式 `mcp:name` 优先。描述来自 godoc：去掉函数名约定前缀后，
+默认工具名是 `<包名>__<函数名 snake_case>`，例如 `greeter.Greet` 生成
+`greeter__greet`。显式 `mcp:name` 优先。最终工具名必须匹配 `^[A-Za-z0-9_-]{1,64}$`（主流 MCP 客户端与模型 API 的约束），含 `.` 等其它字符的名字会被 `mcpgen` 拒绝。描述来自 godoc：去掉函数名约定前缀后，
 第一段作为首句，其余正文按段落整理；普通换行折叠为空格，段落之间使用 ` | `。
 描述会写入 `mcp.Tool.Description`。
 
@@ -135,7 +135,7 @@ func Search(ctx context.Context, query string, limit int, from *string, categori
 
 ## 方法工具
 
-`mcp:tool` 也可写在导出命名类型的方法上，值接收者 `(t T)` 与指针接收者 `(t *T)` 均可，`T` 的底层类型不限。默认工具名为 `<包名>.<方法名 snake_case>`（不含类型名），`mcp:name` 仍然优先。方法工具绑定在宿主提供的实例上；不需要状态的工具请写成包级函数。
+`mcp:tool` 也可写在导出命名类型的方法上，值接收者 `(t T)` 与指针接收者 `(t *T)` 均可，`T` 的底层类型不限。默认工具名为 `<包名>__<方法名 snake_case>`（不含类型名），`mcp:name` 仍然优先。方法工具绑定在宿主提供的实例上；不需要状态的工具请写成包级函数。
 
 任一配置的包含方法工具时，`all_gen.go` 为每个接收者类型生成一个字段，字段名 `<PkgIdent>_<RecvType>`，类型统一为 `*<pkg>.<RecvType>`（值、指针接收者都一样），并生成 `NewRegistrar`；此时**不再生成** `RegisterAll`：
 
@@ -172,7 +172,7 @@ r := toolify.New(cfg, reg)
 * 实例由宿主创建，也由宿主关闭（例如 `defer db.Close()`）；toolify 不创建、不关闭。
 * 一个接收者类型对应一个实例，所有请求共用。
 * 方法会被并发调用，实例上不要放按请求变化的可变状态。
-* 字段为 nil 时 `NewRegistrar` 返回 error，如 `tools.Impls.Greeter_Desk 为 nil：工具 greeter.welcome 需要它`（工具名按源码顺序）。该检查与 `Enable` / `Match` 无关：即使用到它的工具都被过滤掉，实例仍然必填。
+* 字段为 nil 时 `NewRegistrar` 返回 error，如 `tools.Impls.Greeter_Desk 为 nil：工具 greeter__welcome 需要它`（工具名按源码顺序）。该检查与 `Enable` / `Match` 无关：即使用到它的工具都被过滤掉，实例仍然必填。
 
 只有包级函数的包，其自身的 `<package>_gen.go` 不变。`RegisterAll` 仅在所有配置的包都没有方法工具时才照旧生成（与之前一致）；否则由 `NewRegistrar` 取代它。含方法工具的包，其 `Register_<Pkg>` 为每个接收者类型多一个 `*<pkg>.<RecvType>` 参数，按类型名排序。
 

@@ -116,7 +116,7 @@ curl -sS localhost:8011 \
   -H 'Authorization: Bearer replace-me-readonly' \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"greeter.greet","arguments":{"name":"world","excited":true}}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"greeter__greet","arguments":{"name":"world","excited":true}}}'
 ```
 
 The runnable example is under [`example/`](./example).
@@ -128,7 +128,7 @@ The example also contains a method tool, so it assembles with `tools.NewRegistra
 Annotations are written in the godoc comment of an exported function:
 
 - `mcp:tool`: expose the function (or a method of an exported type) as an MCP tool. A leading `context.Context` parameter receives the request context and is not part of the schema. Method tools need a host-supplied instance via `tools.NewRegistrar(tools.Impls{...})` (which replaces `RegisterAll`).
-- `mcp:name=<name>`: override the default name, which is `<package>.<function_name>` in snake case.
+- `mcp:name=<name>`: override the default name, which is `<package>__<function_name>` in snake case.
 - `mcp:labels=k=v,k2=v2`: attach opaque labels used by registration filters, token admission, and plugins.
 - `mcp:bind=<param>:<Type>`: bind an interface parameter to a concrete type that can be built from JSON.
 - `mcp:import=<path>`: import a package needed by a `mcp:bind` type.

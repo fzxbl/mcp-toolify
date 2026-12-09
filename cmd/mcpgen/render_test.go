@@ -27,7 +27,7 @@ func TestRender_Simple(t *testing.T) {
 	out := string(data)
 	for _, want := range []string{
 		"DO NOT EDIT",
-		`"case_simple.get_thing",`,
+		`"case_simple__get_thing",`,
 		`type Case_simpleGetThingInput struct`,
 		`Verbose bool`,
 		// 成功路径直接返回 structured 结果（spill 已移出基座，改由插件承接）
@@ -238,7 +238,7 @@ func TestPackageRecvs(t *testing.T) {
 		t.Errorf("packageRecvs = %q, want %q", got, want)
 	}
 	rt := recvTools(cands)
-	if got, want := strings.Join(rt["Orders"], ","), "case_method.get,case_method.orders_list"; got != want {
+	if got, want := strings.Join(rt["Orders"], ","), "case_method__get,case_method__orders_list"; got != want {
 		t.Errorf("recvTools[Orders] = %q, want %q", got, want)
 	}
 	if _, ok := rt[""]; ok {
@@ -268,8 +268,8 @@ func TestRenderAll_Impls(t *testing.T) {
 	for _, want := range []string{
 		"Case_method_Orders *src_case_method.Orders",
 		"func NewRegistrar(impls Impls) (runtime.Registrar, error)",
-		"tools.Impls.Case_method_Orders 为 nil：工具 case_method.get, case_method.orders_list 需要它",
-		`errors.New("tools.Impls.Case_method_Users 为 nil：工具 case_method.users_list%v 需要它")`,
+		"tools.Impls.Case_method_Orders 为 nil：工具 case_method__get, case_method__orders_list 需要它",
+		`errors.New("tools.Impls.Case_method_Users 为 nil：工具 case_method__users_list%v 需要它")`,
 		"Register_Case_simple(s, opts)",
 		"Register_Case_method(s, opts, impls.Case_method_Counter, impls.Case_method_Orders, impls.Case_method_Users)",
 	} {
@@ -455,13 +455,13 @@ func TestRender_OutputDescShape(t *testing.T) {
 		tool string
 		want []string
 	}{
-		{"case_output_object.obj", []string{"+ runtime.OutputDesc[src.Thing]()"}},
-		{"case_output_object.obj_no_err", []string{"+ runtime.OutputDesc[src.Thing]()"}},
-		{"case_output_object.ptr", []string{"+ runtime.OutputDesc[*src.Thing]()"}},
-		{"case_output_object.map", []string{"+ runtime.OutputDesc[map[string]int]()"}},
-		{"case_output_object.list", []string{"runtime.OutputDesc[struct {", "[]src.Thing", "`json:\"result\"`"}},
-		{"case_output_object.when", []string{"runtime.OutputDesc[struct {", "time.Time", "`json:\"result\"`"}},
-		{"case_output_object.text", []string{"+ runtime.OutputDesc[src.Thing]()"}},
+		{"case_output_object__obj", []string{"+ runtime.OutputDesc[src.Thing]()"}},
+		{"case_output_object__obj_no_err", []string{"+ runtime.OutputDesc[src.Thing]()"}},
+		{"case_output_object__ptr", []string{"+ runtime.OutputDesc[*src.Thing]()"}},
+		{"case_output_object__map", []string{"+ runtime.OutputDesc[map[string]int]()"}},
+		{"case_output_object__list", []string{"runtime.OutputDesc[struct {", "[]src.Thing", "`json:\"result\"`"}},
+		{"case_output_object__when", []string{"runtime.OutputDesc[struct {", "time.Time", "`json:\"result\"`"}},
+		{"case_output_object__text", []string{"+ runtime.OutputDesc[src.Thing]()"}},
 	}
 	for _, c := range cases {
 		line := descLine(t, obj, c.tool)
@@ -476,12 +476,12 @@ func TestRender_OutputDescShape(t *testing.T) {
 	}
 
 	// 标量包装（{"result": string}）不可能带字段说明，OutputDesc 恒空，不应生成调用。
-	simple := descLine(t, renderGen(t, "case_simple"), "case_simple.get_thing")
+	simple := descLine(t, renderGen(t, "case_simple"), "case_simple__get_thing")
 	if strings.Contains(simple, "OutputDesc") {
 		t.Errorf("get_thing: 标量包装不应生成 OutputDesc\n%s", simple)
 	}
 
-	pair := descLine(t, renderGen(t, "case_ctx"), "case_ctx.pair")
+	pair := descLine(t, renderGen(t, "case_ctx"), "case_ctx__pair")
 	for _, w := range []string{"runtime.OutputDesc[struct {", "`json:\"a\"`", "`json:\"b\"`"} {
 		if !strings.Contains(pair, w) {
 			t.Errorf("pair: Description 行缺少 %q\n%s", w, pair)
@@ -494,7 +494,7 @@ func TestRender_OutputDescShape(t *testing.T) {
 
 	// text + 恰好两个非 error 返回值：OutputDesc 形状必须是实际输出的 map
 	// （含两个 key），不能被覆盖成只有第一个返回值的类型。
-	duo := descLine(t, renderGen(t, "case_output_text"), "case_output_text.duo")
+	duo := descLine(t, renderGen(t, "case_output_text"), "case_output_text__duo")
 	for _, w := range []string{"runtime.OutputDesc[struct {", "`json:\"p\"`", "`json:\"extra\"`"} {
 		if !strings.Contains(duo, w) {
 			t.Errorf("duo: Description 行缺少 %q\n%s", w, duo)

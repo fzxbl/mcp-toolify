@@ -30,7 +30,7 @@ Example:
 //
 // param: id — object ID
 // mcp:tool
-// mcp:name=objects.lookup
+// mcp:name=objects__lookup
 // mcp:labels=capability=read,risk=none
 func Lookup(id string) (Object, error) { /* ... */ }
 ```
@@ -39,7 +39,7 @@ Every `mcp:` marker other than `mcp:tool` is validated. Unknown markers and an e
 
 ## Tool metadata and input schema
 
-The default tool name is `<package>.<function_name_snake_case>`, for example `greeter.Greet` becomes `greeter.greet`. An explicit `mcp:name` takes precedence. The description comes from godoc: after the conventional function-name prefix is removed, the first paragraph becomes the opening sentence and the remaining text is organized into paragraphs; ordinary line breaks fold into spaces and paragraphs are joined with ` | `. The description is written to `mcp.Tool.Description`.
+The default tool name is `<package>__<function_name_snake_case>`, for example `greeter.Greet` becomes `greeter__greet`. An explicit `mcp:name` takes precedence. Every final tool name must match `^[A-Za-z0-9_-]{1,64}$` (the constraint most MCP clients and model APIs enforce); `mcpgen` rejects anything else, including names containing `.`. The description comes from godoc: after the conventional function-name prefix is removed, the first paragraph becomes the opening sentence and the remaining text is organized into paragraphs; ordinary line breaks fold into spaces and paragraphs are joined with ` | `. The description is written to `mcp.Tool.Description`.
 
 One input struct is generated for each function:
 
@@ -110,7 +110,7 @@ If the first parameter has type `context.Context` (a name of `_` is also accepte
 
 ## Method tools
 
-`mcp:tool` also works on methods of exported named types, with either a value receiver `(t T)` or a pointer receiver `(t *T)`; the underlying type of `T` is not restricted. The default tool name is `<package>.<method_name_snake_case>` (the type name is not included); `mcp:name` still takes precedence. A method tool is bound to an instance supplied by the host, so a tool that needs no state should be written as a package function instead.
+`mcp:tool` also works on methods of exported named types, with either a value receiver `(t T)` or a pointer receiver `(t *T)`; the underlying type of `T` is not restricted. The default tool name is `<package>__<method_name_snake_case>` (the type name is not included); `mcp:name` still takes precedence. A method tool is bound to an instance supplied by the host, so a tool that needs no state should be written as a package function instead.
 
 When any configured package contains a method tool, `all_gen.go` exposes one field per receiver type, named `<PkgIdent>_<RecvType>` with type `*<pkg>.<RecvType>` (for both value and pointer receivers), and `NewRegistrar`; `RegisterAll` is **not** generated in that case:
 
@@ -147,7 +147,7 @@ Instance contract:
 * The host creates the instance and closes it (for example `defer db.Close()`); toolify neither constructs nor closes it.
 * There is one instance per receiver type, shared by all requests.
 * Methods are called concurrently. Do not keep per-request mutable state on the instance.
-* A nil field makes `NewRegistrar` return an error such as `tools.Impls.Greeter_Desk 为 nil：工具 greeter.welcome 需要它` (tool names in source order). The check is independent of `Enable` / `Match`: the instance is required even if every tool that uses it is filtered out.
+* A nil field makes `NewRegistrar` return an error such as `tools.Impls.Greeter_Desk 为 nil：工具 greeter__welcome 需要它` (tool names in source order). The check is independent of `Enable` / `Match`: the instance is required even if every tool that uses it is filtered out.
 
 A package that contains only package functions keeps its own `<package>_gen.go` unchanged. `RegisterAll` is generated exactly as before only when no configured package has method tools; otherwise `NewRegistrar` replaces it. `Register_<Pkg>` of a package with method tools takes one extra `*<pkg>.<RecvType>` argument per receiver type, sorted by type name.
 

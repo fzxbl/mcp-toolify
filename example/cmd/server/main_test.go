@@ -96,7 +96,7 @@ func TestExampleAssemblyServesTools(t *testing.T) {
 
 	status, body := jsonRPC(t, srv.URL, "replace-me-readonly",
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+
-			`{"name":"greeter.greet","arguments":{"name":"world","excited":true}}}`)
+			`{"name":"greeter__greet","arguments":{"name":"world","excited":true}}}`)
 	if status != http.StatusOK {
 		t.Fatalf("状态码 = %d，正文 = %s", status, body)
 	}
@@ -107,10 +107,10 @@ func TestExampleAssemblyServesTools(t *testing.T) {
 	// 只读 token 看不到高危写工具：同一套 selector 同时决定可见性与可执行性。
 	_, list := jsonRPC(t, srv.URL, "replace-me-readonly",
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`)
-	if !strings.Contains(list, "greeter.greet") {
+	if !strings.Contains(list, "greeter__greet") {
 		t.Errorf("只读工具必须可见: %s", list)
 	}
-	if strings.Contains(list, "greeter.shout") {
+	if strings.Contains(list, "greeter__shout") {
 		t.Errorf("只读 token 不该看到 capability=write,risk=high 的工具: %s", list)
 	}
 
@@ -119,7 +119,7 @@ func TestExampleAssemblyServesTools(t *testing.T) {
 	// 「实例传到了」与「请求 ctx 传到了」。
 	status, body = jsonRPC(t, srv.URL, "replace-me-ops",
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":`+
-			`{"name":"greeter.welcome","arguments":{"name":"world"}}}`)
+			`{"name":"greeter__welcome","arguments":{"name":"world"}}}`)
 	if status != http.StatusOK {
 		t.Fatalf("状态码 = %d，正文 = %s", status, body)
 	}
@@ -134,14 +134,14 @@ func TestExampleNewRegistrarRejectsNilImpl(t *testing.T) {
 	if err == nil {
 		t.Fatal("Impls 字段为 nil 必须报错")
 	}
-	if want := "tools.Impls.Greeter_Desk 为 nil：工具 greeter.welcome 需要它"; !strings.Contains(err.Error(), want) {
+	if want := "tools.Impls.Greeter_Desk 为 nil：工具 greeter__welcome 需要它"; !strings.Contains(err.Error(), want) {
 		t.Fatalf("报错 = %q，应含 %q", err, want)
 	}
 }
 
-// greetCallArgs 从文档里定位调用 greeter.greet 的那段，取出它的 arguments 并解析。
+// greetCallArgs 从文档里定位调用 greeter__greet 的那段，取出它的 arguments 并解析。
 //
-// 定位方式是「先找到 name":"greeter.greet"、再取紧随其后的 arguments」，因此断言真的锚在
+// 定位方式是「先找到 name":"greeter__greet"、再取紧随其后的 arguments」，因此断言真的锚在
 // 那条调用上；截取用花括号配平而不是找下一个 }，否则嵌套对象会被截断。
 func greetCallArgs(t *testing.T, path string) (raw []byte, args map[string]any) {
 	t.Helper()
@@ -149,14 +149,14 @@ func greetCallArgs(t *testing.T, path string) (raw []byte, args map[string]any) 
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	i := strings.Index(string(text), `"greeter.greet"`)
+	i := strings.Index(string(text), `"greeter__greet"`)
 	if i < 0 {
-		t.Fatalf("%s 里没有调用 greeter.greet 的示例", path)
+		t.Fatalf("%s 里没有调用 greeter__greet 的示例", path)
 	}
 	rest := string(text)[i:]
 	j := strings.Index(rest, `"arguments"`)
 	if j < 0 {
-		t.Fatalf("%s 的 greeter.greet 示例没有 arguments", path)
+		t.Fatalf("%s 的 greeter__greet 示例没有 arguments", path)
 	}
 	rest = rest[j:]
 	start := strings.Index(rest, "{")
@@ -203,10 +203,10 @@ func TestExampleReadmeCurlArgumentsAreComplete(t *testing.T) {
 	for _, doc := range []string{"../../../README.md", "../../../README.zh-CN.md", "main.go"} {
 		raw, args := greetCallArgs(t, doc)
 		if _, ok := args["name"]; !ok {
-			t.Errorf("%s 的 greeter.greet 示例缺 name（schema 里是 required）: %s", doc, raw)
+			t.Errorf("%s 的 greeter__greet 示例缺 name（schema 里是 required）: %s", doc, raw)
 		}
 		if _, ok := args["excited"]; !ok {
-			t.Errorf("%s 的 greeter.greet 示例缺 excited（schema 里是 required）: %s", doc, raw)
+			t.Errorf("%s 的 greeter__greet 示例缺 excited（schema 里是 required）: %s", doc, raw)
 		}
 		wantArgs = raw
 	}
@@ -225,7 +225,7 @@ func TestExampleReadmeCurlArgumentsAreComplete(t *testing.T) {
 
 	_, body := jsonRPC(t, srv.URL, "replace-me-readonly",
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+
-			`{"name":"greeter.greet","arguments":`+string(wantArgs)+`}}`)
+			`{"name":"greeter__greet","arguments":`+string(wantArgs)+`}}`)
 	if strings.Contains(body, "isError") || !strings.Contains(body, "Hello, world!") {
 		t.Fatalf("文档里的那条调用必须直接成功，实际正文 = %s", body)
 	}

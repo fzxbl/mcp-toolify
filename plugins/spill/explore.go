@@ -15,7 +15,7 @@ import (
 )
 
 // exploreToolName 是探索工具的名字。它不带包名前缀（生成的业务工具才有
-// <pkg>.<func> 形状）：这是插件自带的工具，宿主的 token 规则按 name 放行它。
+// <pkg>__<func> 形状）：这是插件自带的工具，宿主的 token 规则按 name 放行它。
 const exploreToolName = "spill_explore"
 
 // 探索操作。刻意只有这五种：它们对应「多大」「看几行」「过滤」「什么结构」

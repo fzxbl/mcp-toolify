@@ -24,8 +24,8 @@ The embedded `Handlers` mode cannot discover the host address automatically. The
 When tool arguments contain an owned ID, register the declaration before startup:
 
 ```go
-runtime.RegisterOwnerRouted("jobs.get_status", "job_id")
-runtime.RegisterOwnerRouted("jobs.cancel",     "job_id")
+runtime.RegisterOwnerRouted("jobs__get_status", "job_id")
+runtime.RegisterOwnerRouted("jobs__cancel",     "job_id")
 ```
 
 For a `POST` request whose JSON-RPC method is `tools/call`, runtime extracts the ID from the named argument.

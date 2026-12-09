@@ -19,7 +19,7 @@ func TestCheckUnique(t *testing.T) {
 	}
 	t.Run("dup tool", func(t *testing.T) {
 		err := checkUnique(load("./testdata/case_dup_tool"))
-		if err == nil || !strings.Contains(err.Error(), "duplicate tool name") || !strings.Contains(err.Error(), "dup.same") {
+		if err == nil || !strings.Contains(err.Error(), "duplicate tool name") || !strings.Contains(err.Error(), "dup__same") {
 			t.Fatalf("err = %v", err)
 		}
 		if strings.Count(err.Error(), "foo.go:") != 2 {
@@ -30,6 +30,27 @@ func TestCheckUnique(t *testing.T) {
 		err := checkUnique(load("./testdata/case_dup_pkg_a/x", "./testdata/case_dup_pkg_b/x"))
 		if err == nil || !strings.Contains(err.Error(), "duplicate package name") {
 			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("invalid tool name", func(t *testing.T) {
+		long := strings.Repeat("a", 65)
+		for _, name := range []string{"pkg.tool", "has space", "中文", long} {
+			cands := [][]Candidate{{{PkgName: "pkg", Name: "Tool", ToolName: name, Pos: "foo.go:1"}}}
+			err := checkUnique(cands)
+			if err == nil || !strings.Contains(err.Error(), "invalid tool name") {
+				t.Errorf("name %q: err = %v", name, err)
+			}
+		}
+		ok := [][]Candidate{{
+			{PkgName: "pkg", Name: "GetThing", Pos: "foo.go:1"},
+			{PkgName: "pkg", Name: "X", ToolName: "a-b_C9", Pos: "foo.go:2"},
+			{PkgName: "pkg", Name: "Y", ToolName: strings.Repeat("a", 64), Pos: "foo.go:3"},
+		}}
+		if err := checkUnique(ok); err != nil {
+			t.Fatal(err)
+		}
+		if got := toolNameOf(ok[0][0]); got != "pkg__get_thing" {
+			t.Errorf("默认工具名 = %q, want pkg__get_thing", got)
 		}
 	})
 	t.Run("ok", func(t *testing.T) {
@@ -76,6 +97,27 @@ func TestCheckIdentCollisions(t *testing.T) {
 			}
 		})
 	}
+	t.Run("invalid tool name", func(t *testing.T) {
+		long := strings.Repeat("a", 65)
+		for _, name := range []string{"pkg.tool", "has space", "中文", long} {
+			cands := [][]Candidate{{{PkgName: "pkg", Name: "Tool", ToolName: name, Pos: "foo.go:1"}}}
+			err := checkUnique(cands)
+			if err == nil || !strings.Contains(err.Error(), "invalid tool name") {
+				t.Errorf("name %q: err = %v", name, err)
+			}
+		}
+		ok := [][]Candidate{{
+			{PkgName: "pkg", Name: "GetThing", Pos: "foo.go:1"},
+			{PkgName: "pkg", Name: "X", ToolName: "a-b_C9", Pos: "foo.go:2"},
+			{PkgName: "pkg", Name: "Y", ToolName: strings.Repeat("a", 64), Pos: "foo.go:3"},
+		}}
+		if err := checkUnique(ok); err != nil {
+			t.Fatal(err)
+		}
+		if got := toolNameOf(ok[0][0]); got != "pkg__get_thing" {
+			t.Errorf("默认工具名 = %q, want pkg__get_thing", got)
+		}
+	})
 	t.Run("ok", func(t *testing.T) {
 		pkgs := load("./testdata/case_simple", "./testdata/case_method", "./testdata/case_ctx")
 		if err := checkIdentCollisions(pkgs); err != nil {

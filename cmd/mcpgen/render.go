@@ -112,13 +112,15 @@ func renderPackage(outDir string, cands []Candidate) error {
 	return os.WriteFile(out, formatted, 0o644)
 }
 
-// toolNameOf 返回候选的最终工具名：mcp:name 优先，否则 <包名>.<snake_case(函数名)>。
+// toolNameOf 返回候选的最终工具名：mcp:name 优先，否则 <包名>__<snake_case(函数名)>。
+// 分隔符用 __ 而不是 .：多数 MCP 客户端与模型 API 只接受 ^[a-zA-Z0-9_-]{1,64}$；
+// 用双下划线是因为包名与 snake_case 函数名本身都可能含 _，单个 _ 会让 a_b+C 与 a+BC 撞名。
 // 重复检查与代码生成共用它，保证两者不会不一致。
 func toolNameOf(c Candidate) string {
 	if c.ToolName != "" {
 		return c.ToolName
 	}
-	return c.PkgName + "." + snakeCase(c.Name)
+	return c.PkgName + "__" + snakeCase(c.Name)
 }
 
 // packageRecvs 返回方法工具用到的接收者类型名（排序去重）；无方法工具时为 nil。

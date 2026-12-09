@@ -13,7 +13,7 @@
 //	go run ./cmd/listtools -enable greeter              # 包过滤
 //	go run ./cmd/listtools -match capability=write      # label selector 过滤
 //	go run ./cmd/listtools -json                        # 完整 JSON（含 schema）
-//	go run ./cmd/listtools -call greeter.greet -args '{"name":"world","excited":true}'
+//	go run ./cmd/listtools -call greeter__greet -args '{"name":"world","excited":true}'
 package main
 
 import (
@@ -149,7 +149,7 @@ func oneLine(s string, max int) string {
 	}
 	if len(s) > max {
 		// max 是字节数，中文描述在这里会被切在一个 rune 中间，输出整体变成非法 UTF-8
-		// （实测 greeter.shout 的中文描述就会让 -short 的输出解不出来）。把尾部那个
+		// （实测 greeter__shout 的中文描述就会让 -short 的输出解不出来）。把尾部那个
 		// 残缺 rune 去掉再拼省略号。
 		s = string(trimPartialRune([]byte(s[:max]))) + "..."
 	}

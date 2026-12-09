@@ -18,7 +18,7 @@
 //	  -H 'Content-Type: application/json' \
 //	  -H 'Accept: application/json, text/event-stream' \
 //	  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
-//	       "params":{"name":"greeter.greet","arguments":{"name":"world","excited":true}}}'
+//	       "params":{"name":"greeter__greet","arguments":{"name":"world","excited":true}}}'
 package main
 
 import (

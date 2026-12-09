@@ -112,7 +112,7 @@ curl -sS localhost:8011 \
   -H 'Authorization: Bearer replace-me-readonly' \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"greeter.greet","arguments":{"name":"world","excited":true}}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"greeter__greet","arguments":{"name":"world","excited":true}}}'
 ```
 
 示例里还包含一个方法工具，因此它用 `tools.NewRegistrar(tools.Impls{...})` 装配，而不是 `tools.RegisterAll`；详见[方法工具](docs/code-generation.zh-CN.md#方法工具)。
@@ -122,7 +122,7 @@ curl -sS localhost:8011 \
 注解写在导出函数的 godoc 中：
 
 - `mcp:tool`：将函数（或导出类型的方法）暴露为工具。首个 `context.Context` 参数接收请求 ctx，不进入 schema。方法工具需要宿主经 `tools.NewRegistrar(tools.Impls{...})` 提供实例（此时不再生成 `RegisterAll`）。
-- `mcp:name=<name>`：覆盖默认工具名；默认格式为 `<包名>.<函数名 snake_case>`。
+- `mcp:name=<name>`：覆盖默认工具名；默认格式为 `<包名>__<函数名 snake_case>`。
 - `mcp:labels=k=v,k2=v2`：声明不透明 labels，供注册过滤、token 准入和插件使用。
 - `mcp:bind=<param>:<Type>`：将接口参数绑定到可由 JSON 构造的具体类型。
 - `mcp:import=<path>`：引入 `mcp:bind` 使用的外部类型。

@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"reflect"
+	"regexp"
 )
 
 // isContextType 判断 t 是否为 context.Context（含别名）。
@@ -69,6 +70,11 @@ func validateSignature(fn *ast.FuncDecl, sig *types.Signature) error {
 	return nil
 }
 
+// toolNamePattern 是工具名的合法形状。MCP 规范之外，主流客户端与模型 API
+// （Claude、OpenAI 等）对 function/tool 名的约束是 ^[a-zA-Z0-9_-]{1,64}$，
+// 含 . 或超长的名字会被客户端拒绝或改写，因此在生成期就拦下。
+var toolNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
 // checkUnique 检查跨包唯一性：源包名不得重复（生成的文件名与标识符依赖包名），
 // 最终工具名（含 mcp:name 覆盖）不得重复。报错带两处声明位置。
 func checkUnique(pkgs [][]Candidate) error {
@@ -85,6 +91,9 @@ func checkUnique(pkgs [][]Candidate) error {
 		pkgSeen[name] = cands[0].Pos
 		for _, c := range cands {
 			tn := toolNameOf(c)
+			if !toolNamePattern.MatchString(tn) {
+				return fmt.Errorf("invalid tool name %q at %s: 工具名只能包含字母、数字、_ 和 -，长度 1-64（MCP 客户端兼容要求），请用 mcp:name= 指定合法名字", tn, c.Pos)
+			}
 			if prev, ok := toolSeen[tn]; ok {
 				return fmt.Errorf("duplicate tool name %q: %s 与 %s 的工具名相同，请用 mcp:name= 重命名其中一个", tn, prev, c.Pos)
 			}

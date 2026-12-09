@@ -30,8 +30,8 @@ ID，`OwnerOf` 对该 ID 返回 `ok == false`，因此不发生 owner 路由；�
 工具参数携带 owned ID 时，在启动前注册：
 
 ```go
-runtime.RegisterOwnerRouted("jobs.get_status", "job_id")
-runtime.RegisterOwnerRouted("jobs.cancel",     "job_id")
+runtime.RegisterOwnerRouted("jobs__get_status", "job_id")
+runtime.RegisterOwnerRouted("jobs__cancel",     "job_id")
 ```
 
 请求方法为 `POST` 且 JSON-RPC 方法为 `tools/call` 时，runtime 从指定参数提取 ID。

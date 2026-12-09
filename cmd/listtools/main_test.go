@@ -7,7 +7,7 @@ import (
 )
 
 // TestOneLineKeepsValidUTF8：-short 的一行摘要按字节数截断，中文描述会被切在 rune 中间，
-// 整行输出随之变成非法 UTF-8（README 现在明确推荐 -short，实测 greeter.shout 的中文描述
+// 整行输出随之变成非法 UTF-8（README 现在明确推荐 -short，实测 greeter__shout 的中文描述
 // 就会踩到）。截断后必须仍是合法 UTF-8。
 func TestOneLineKeepsValidUTF8(t *testing.T) {
 	// 每个汉字 3 字节，取 max=10 保证一定切在 rune 中间。

@@ -39,16 +39,16 @@ func TestOutputShapes(t *testing.T) {
 	cases := []struct {
 		tool, args, structured, text string
 	}{
-		{"case_output_object.obj", ` + "`" + `{"name":"a"}` + "`" + `, ` + "`" + `{"name":"a","n":1}` + "`" + `, ""},
-		{"case_output_object.obj_no_err", ` + "`" + `{"name":"a"}` + "`" + `, ` + "`" + `{"name":"a","n":0}` + "`" + `, ""},
-		{"case_output_object.ptr", ` + "`" + `{"name":"a"}` + "`" + `, ` + "`" + `{"name":"a","n":2}` + "`" + `, ""},
-		{"case_output_object.ptr", ` + "`" + `{"name":""}` + "`" + `, ` + "`" + `{"name":"","n":0}` + "`" + `, ""},
-		{"case_output_object.map", ` + "`" + `{"name":"a"}` + "`" + `, ` + "`" + `{"a":3}` + "`" + `, ""},
-		{"case_output_object.map", ` + "`" + `{"name":""}` + "`" + `, ` + "`" + `{}` + "`" + `, ""},
-		{"case_output_object.list", ` + "`" + `{}` + "`" + `, ` + "`" + `{"result":[{"name":"a","n":0}]}` + "`" + `, ""},
-		{"case_output_object.when", ` + "`" + `{}` + "`" + `, ` + "`" + `{"result":"1970-01-01T00:00:00Z"}` + "`" + `, ""},
-		{"case_output_object.cust", ` + "`" + `{}` + "`" + `, ` + "`" + `{"result":"c"}` + "`" + `, ""},
-		{"case_output_object.text", ` + "`" + `{"name":"a"}` + "`" + `, "", "{\n  \"name\": \"a\",\n  \"n\": 0\n}"},
+		{"case_output_object__obj", ` + "`" + `{"name":"a"}` + "`" + `, ` + "`" + `{"name":"a","n":1}` + "`" + `, ""},
+		{"case_output_object__obj_no_err", ` + "`" + `{"name":"a"}` + "`" + `, ` + "`" + `{"name":"a","n":0}` + "`" + `, ""},
+		{"case_output_object__ptr", ` + "`" + `{"name":"a"}` + "`" + `, ` + "`" + `{"name":"a","n":2}` + "`" + `, ""},
+		{"case_output_object__ptr", ` + "`" + `{"name":""}` + "`" + `, ` + "`" + `{"name":"","n":0}` + "`" + `, ""},
+		{"case_output_object__map", ` + "`" + `{"name":"a"}` + "`" + `, ` + "`" + `{"a":3}` + "`" + `, ""},
+		{"case_output_object__map", ` + "`" + `{"name":""}` + "`" + `, ` + "`" + `{}` + "`" + `, ""},
+		{"case_output_object__list", ` + "`" + `{}` + "`" + `, ` + "`" + `{"result":[{"name":"a","n":0}]}` + "`" + `, ""},
+		{"case_output_object__when", ` + "`" + `{}` + "`" + `, ` + "`" + `{"result":"1970-01-01T00:00:00Z"}` + "`" + `, ""},
+		{"case_output_object__cust", ` + "`" + `{}` + "`" + `, ` + "`" + `{"result":"c"}` + "`" + `, ""},
+		{"case_output_object__text", ` + "`" + `{"name":"a"}` + "`" + `, "", "{\n  \"name\": \"a\",\n  \"n\": 0\n}"},
 	}
 	for _, c := range cases {
 		var args map[string]any

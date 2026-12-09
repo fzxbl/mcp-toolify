@@ -17,7 +17,7 @@ func (o *Orders) Get(ctx context.Context, id string) (string, error) {
 // List 列出订单。
 //
 // mcp:tool
-// mcp:name=case_method.orders_list
+// mcp:name=case_method__orders_list
 func (o *Orders) List() []string {
 	return []string{o.Prefix}
 }
@@ -28,7 +28,7 @@ type Users struct{}
 // List 列出用户。
 //
 // mcp:tool
-// mcp:name=case_method.users_list%v
+// mcp:name=case_method__users_list%v
 func (u Users) List(ctx context.Context) []string {
 	_ = ctx
 	return nil
@@ -54,5 +54,5 @@ func (c Counter) Inc(n int) int { return int(c) + n }
 // param: id — 订单 ID
 //
 // mcp:tool
-// mcp:name=case_method.orders_get_fn
+// mcp:name=case_method__orders_get_fn
 func OrdersGet(id string) string { return id }

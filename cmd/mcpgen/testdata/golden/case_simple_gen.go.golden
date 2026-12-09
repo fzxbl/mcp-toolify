@@ -10,7 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// case_simple.get_thing input
+// case_simple__get_thing input
 type Case_simpleGetThingInput struct {
 	Id      string `json:"id" jsonschema:"对象 ID"`
 	Verbose bool   `json:"verbose" jsonschema:"是否返回详情"`
@@ -27,7 +27,7 @@ func handle_case_simple_GetThing(ctx context.Context, req *mcp.CallToolRequest, 
 func Register_Case_simple(s *mcp.Server, opts runtime.RegisterOptions) {
 	if opts.Allow("case_simple", nil) {
 		runtime.AddTool(s, &mcp.Tool{
-			Name:        "case_simple.get_thing",
+			Name:        "case_simple__get_thing",
 			Description: "查询某个对象。",
 		}, handle_case_simple_GetThing, "case_simple", nil)
 	}
