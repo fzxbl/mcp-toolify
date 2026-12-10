@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -110,5 +112,31 @@ func TestRawResultPassthrough(t *testing.T) {
 	}
 	if r.rawOf() != mcp.Result(want) {
 		t.Errorf("rawOf() = %v, want %v", r.rawOf(), want)
+	}
+}
+
+func TestCallPurpose(t *testing.T) {
+	long := strings.Repeat("目", PurposeMaxBytes) // 3 字节/字，必定跨字符边界截断
+	cases := []struct {
+		name string
+		meta mcp.Meta
+		want string
+	}{
+		{"缺失", nil, ""},
+		{"非字符串", mcp.Meta{RequestMetaPurpose: 42}, ""},
+		{"全空白", mcp.Meta{RequestMetaPurpose: "  \n"}, ""},
+		{"去首尾空白", mcp.Meta{RequestMetaPurpose: "  查 pod 重启原因 "}, "查 pod 重启原因"},
+	}
+	for _, tc := range cases {
+		if got := (&Call{RequestMeta: tc.meta}).Purpose(); got != tc.want {
+			t.Errorf("%s: Purpose() = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	got := (&Call{RequestMeta: mcp.Meta{RequestMetaPurpose: long}}).Purpose()
+	if len(got) > PurposeMaxBytes || !utf8.ValidString(got) || len(got) < PurposeMaxBytes-3 {
+		t.Errorf("截断后 len=%d valid=%v", len(got), utf8.ValidString(got))
+	}
+	if (*Call)(nil).Purpose() != "" {
+		t.Error("nil Call 应返回空串")
 	}
 }

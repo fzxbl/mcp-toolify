@@ -59,7 +59,7 @@ The hook receives a plugin-owned copy, so in-place edits cannot mutate the real 
 
 ## Event fields and limits
 
-`Event` contains `At`, `LogID`, `Method`, `Tool`, `Labels`, `Subject`, `HasIdentity`, `Args`, `ArgsTruncated`, `Result`, `ResultTruncated`, `ResultErr`, `Cost`, `IsError`, `Err`, `DeniedBy`, `DenyReason`, `Headers`, and `Meta`.
+`Event` contains `At`, `LogID`, `Method`, `Tool`, `Labels`, `Subject`, `HasIdentity`, `Args`, `ArgsTruncated`, `Result`, `ResultTruncated`, `ResultErr`, `Cost`, `IsError`, `Err`, `DeniedBy`, `DenyReason`, `Headers`, `Meta`, and `Purpose`.
 
 - `At` is the time the call entered audit. `LogID` is the request's W3C trace-id (32 lowercase hex, as in the `traceresponse` header) and joins audit events with access logs and traces. `Method` includes `initialize`, `ping`, notifications, `tools/list`, and `tools/call`; filter in the sink as needed. `Tool` is empty for non-call methods.
 - `Labels` and `Subject` are entry-time snapshots. `ActorID()` returns `Subject.ID`, or `"(anonymous)"` (`AnonymousActor`) when no trusted identity exists. `HasIdentity` distinguishes the two cases. The default runtime does not trust client identity headers, so `Subject.ID` is commonly empty.
@@ -68,6 +68,7 @@ The hook receives a plugin-owned copy, so in-place edits cannot mutate the real 
 - `IsError` preserves the tool result error state. `Err` is the protocol-level error returned by the chain. `DeniedBy` and `DenyReason` are read from `Call.Meta`; they are empty when no plugin denied the call.
 - `Headers` contains only configured headers, with `"-"` for a missing value.
 - `Meta` is the generic pass-through of `Call.Meta`, flattened with `fmt.Sprintf("%v")`. It is capped at 32 keys and 256 bytes per value; keys are sorted before selecting the first 32 for deterministic cross-process snapshots. This is the only generic channel for other plugins to add audit context.
+- `Purpose` is the caller's self-reported reason from tools/call `_meta.purpose` (`runtime.Call.Purpose()`, an entry-time snapshot, trimmed and capped at 1024 bytes); empty when not sent. The model writes it and nothing verifies it: use it for reading audit records, never for authorization.
 
 ## Coverage limits and security
 

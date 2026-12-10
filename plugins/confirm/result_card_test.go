@@ -125,13 +125,13 @@ func TestConfirmCardTemplateFailureFallsBack(t *testing.T) {
 }
 
 func TestBodyCarriesReason(t *testing.T) {
-	els := confirmBodyElements("k8s.kubectl", "k8s.level=write", "ou_x", `{}`, "", "写操作")
+	els := confirmBodyElements("k8s.kubectl", "k8s.level=write", "ou_x", `{}`, "", "写操作", "")
 	if !strings.Contains(fmt.Sprint(els), "写操作") {
 		t.Fatal("reason missing")
 	}
 	// 理由为空（含纯空白）时不留空行。
 	for _, reason := range []string{"", "  "} {
-		noReason := fmt.Sprint(confirmBodyElements("t", "r", "ou_x", `{}`, "", reason))
+		noReason := fmt.Sprint(confirmBodyElements("t", "r", "ou_x", `{}`, "", reason, ""))
 		if strings.Contains(noReason, "理由") {
 			t.Fatalf("empty reason should be omitted: %s", noReason)
 		}
@@ -315,5 +315,47 @@ func TestCallbackValueParsesSummary(t *testing.T) {
 	a := callbackAction{Value: json.RawMessage(`{"action":"approve","token":"t","summary":"s"}`)}
 	if v := a.parse(); v.Summary != "s" {
 		t.Fatalf("summary = %q", v.Summary)
+	}
+}
+
+// 调用目的以 plain_text 单独成行，并随按钮 value 回传；结果卡原样保留。
+func TestConfirmCardShowsPurpose(t *testing.T) {
+	op := Operation{Tool: "t", MatchedSelector: "r", Requester: "ou_x", Params: []byte(`{}`), Purpose: " **删除** @all "}
+	card := buildConfirmCard("tok", op, "")
+	s := string(mustMarshal(t, card))
+	want := `{"content":"调用目的（模型自述）: **删除** @all","tag":"plain_text"}`
+	if !strings.Contains(s, want) {
+		t.Fatalf("purpose row missing or not plain_text: %s", s)
+	}
+	if !strings.Contains(s, `"purpose":"**删除** @all"`) {
+		t.Fatalf("purpose not in button value: %s", s)
+	}
+	v := callbackValue{Tool: "t", Params: "{}", Purpose: "**删除** @all"}
+	if d := string(mustMarshal(t, buildDecidedCard("approved", v))); !strings.Contains(d, want) {
+		t.Fatalf("decided card lost purpose: %s", d)
+	}
+}
+
+func TestConfirmCardWithoutPurposeHasNoRow(t *testing.T) {
+	s := string(mustMarshal(t, buildConfirmCard("tok", Operation{Tool: "t", Params: []byte(`{}`)}, "")))
+	if strings.Contains(s, "调用目的") || strings.Contains(s, `"purpose"`) {
+		t.Fatalf("unexpected purpose: %s", s)
+	}
+}
+
+func TestConfirmCardPurposeTruncated(t *testing.T) {
+	op := Operation{Tool: "t", Params: []byte(`{}`), Purpose: strings.Repeat("目", 400)}
+	card := buildConfirmCard("tok", op, "")
+	els := card["elements"].([]interface{})
+	row := els[1].(map[string]interface{})["text"].(map[string]interface{})["content"].(string)
+	if p := strings.TrimPrefix(row, "调用目的（模型自述）: "); len(p) > confirmPurposeMax+len("…") {
+		t.Fatalf("purpose not truncated: %d bytes", len(p))
+	}
+}
+
+func TestCallbackValueParsesPurpose(t *testing.T) {
+	a := callbackAction{Value: json.RawMessage(`{"action":"approve","token":"t","purpose":"p"}`)}
+	if v := a.parse(); v.Purpose != "p" {
+		t.Fatalf("purpose = %q", v.Purpose)
 	}
 }

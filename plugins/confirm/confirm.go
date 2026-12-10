@@ -36,10 +36,12 @@ type confirmEvent struct {
 	Tool            string `json:"tool"`
 	MatchedSelector string `json:"matched_selector"`
 	// EnforcedBy 标识判据来源：config:<rule[N]|selector 原文> 为配置规则，on_error 为运行期判定失败兜底。
-	EnforcedBy  string    `json:"enforced_by"`
-	Rule        string    `json:"rule,omitempty"`
-	Reason      string    `json:"reason,omitempty"`
-	Title       string    `json:"title,omitempty"`
+	EnforcedBy string `json:"enforced_by"`
+	Rule       string `json:"rule,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	Title      string `json:"title,omitempty"`
+	// Purpose 是客户端 _meta.purpose 自述的调用目的（模型填写，未经校验）。
+	Purpose     string    `json:"purpose,omitempty"`
 	Decision    string    `json:"decision"`
 	Replica     string    `json:"replica"`
 	ParamDigest string    `json:"param_digest"`
@@ -65,6 +67,7 @@ func newEvent(call *runtime.Call) confirmEvent {
 		Tool:        call.Tool,
 		Replica:     runtime.SelfHostPort(),
 		ParamDigest: paramDigest(call.Args),
+		Purpose:     call.Purpose(),
 		RequestedAt: time.Now(),
 	}
 }
@@ -152,6 +155,7 @@ func middleware(sec Section, c Confirmer, emitLog func(confirmEvent)) runtime.Mi
 				Reason:          reason,
 				Title:           title,
 				Summary:         summary,
+				Purpose:         ev.Purpose,
 			}
 			d, err := c.Confirm(ctx, op)
 			ev.Token, ev.Operator, ev.Decision, ev.DecidedAt = d.Token, d.Operator, d.Kind, d.DecidedAt

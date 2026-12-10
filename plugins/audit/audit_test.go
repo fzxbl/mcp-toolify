@@ -1298,3 +1298,35 @@ func TestEventMetaNilWhenNoPluginWrote(t *testing.T) {
 		t.Errorf("没有插件写 Meta 时应为 nil，实际 %v", got.Meta)
 	}
 }
+
+// TestAuditRecordsPurpose：客户端 _meta.purpose 进事件，且取的是进入时的值。
+func TestAuditRecordsPurpose(t *testing.T) {
+	resetSinks(t)
+	events := collect(t)
+	mw := syncMW(t, Section{})
+	c := &runtime.Call{
+		Method:      "tools/call",
+		Tool:        "a.read",
+		RequestMeta: mcp.Meta{runtime.RequestMetaPurpose: " 查 pod 重启原因 ", "identity_id": "u_1"},
+	}
+	h := mw(func(ctx context.Context, c *runtime.Call) (*runtime.Result, error) {
+		c.RequestMeta = mcp.Meta{runtime.RequestMetaPurpose: "被内层改写"}
+		return runtime.TextResult("ok"), nil
+	})
+	if _, err := h(context.Background(), c); err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if got := events()[0].Purpose; got != "查 pod 重启原因" {
+		t.Errorf("Purpose = %q", got)
+	}
+
+	c2 := &runtime.Call{Method: "tools/call", Tool: "a.read"}
+	if _, err := mw(func(ctx context.Context, c *runtime.Call) (*runtime.Result, error) {
+		return runtime.TextResult("ok"), nil
+	})(context.Background(), c2); err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if got := events()[1].Purpose; got != "" {
+		t.Errorf("未提供时 Purpose 应为空，got %q", got)
+	}
+}

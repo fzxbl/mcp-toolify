@@ -86,6 +86,8 @@ Every confirmation decision (approved, rejected on the card, timeout, `deny` rul
 - confirm still writes its own JSON audit log line (`[mcp] confirm: {...}`), so deployments without audit keep a record.
 - Go code can read them via exported constants, e.g. `confirm.MetaDecision`.
 
+When the client sends a call purpose in `_meta.purpose`, the card shows an extra `plain_text` row "调用目的（模型自述）" before the parameters (at most 300 bytes, round-tripped in the button value so the decided card keeps it), the JSON audit line has a `purpose` field, and audit records it as `Event.Purpose`. The model writes it; it is context for the approver only.
+
 ## Deployment prerequisites
 
 - **Configure the card callback as plaintext + signature.** Do not enable body encryption in the Feishu console. `card_encrypt_key_env` is used only for signature verification.

@@ -196,3 +196,17 @@ card_encrypt_key_env = "CF_KEY"
 		t.Fatal("want error for empty selector")
 	}
 }
+
+// 客户端 _meta.purpose 进发卡的 Operation 与确认审计事件。
+func TestMiddlewareCarriesPurpose(t *testing.T) {
+	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved", Operator: "ou_req", Token: "tok1"}}
+	call := hot("ou_req")
+	call.RequestMeta = map[string]any{runtime.RequestMetaPurpose: " 清理测试命名空间 "}
+	_, _, _, evs := runMW(t, f, call, nil)
+	if f.op.Purpose != "清理测试命名空间" {
+		t.Fatalf("op.Purpose = %q", f.op.Purpose)
+	}
+	if len(evs) != 1 || evs[0].Purpose != "清理测试命名空间" {
+		t.Fatalf("events %+v", evs)
+	}
+}

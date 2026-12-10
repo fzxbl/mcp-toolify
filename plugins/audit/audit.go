@@ -184,6 +184,9 @@ type Event struct {
 	Subject runtime.Subject
 	// HasIdentity 区分「有真实身份」与「匿名/未配置身份」，见 AnonymousActor。
 	HasIdentity bool
+	// Purpose 是客户端在 _meta.purpose 里自述的调用目的（runtime.Call.Purpose，进入时快照），
+	// 空表示未提供。它来自模型、未经校验，只供审计阅读，不能当作权限依据。
+	Purpose string
 	// Args 是入参 JSON（先脱敏、再按上限截断），ArgsTruncated 标记是否截断。
 	//
 	// **可能含非法 UTF-8 字节**：它是调用方送来的原始 JSON 字节，审计不替它改写
@@ -393,6 +396,7 @@ func snapshot(c *runtime.Call, cfg Section) Event {
 		}
 	}
 	e.HasIdentity = e.Subject.ID != ""
+	e.Purpose = c.Purpose()
 	args := c.Args
 	if red := argsRedactor(); red != nil && len(args) > 0 {
 		// 传副本：钩子就地改写不能污染真实请求字节（见 Redactor 的契约注释）。

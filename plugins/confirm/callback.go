@@ -52,6 +52,8 @@ type callbackValue struct {
 	Title  string `json:"title"`
 	// Summary 为发卡时投影器给出的展示文本；旧卡没有该字段，回落 Params。
 	Summary string `json:"summary"`
+	// Purpose 为发卡时的调用目的；旧卡没有该字段，结果卡不展示。
+	Purpose string `json:"purpose"`
 	// Ns 为发卡 Pod 所属命名空间，仅用于回调路由，本地决策不依赖。
 	Ns string `json:"ns"`
 }

@@ -98,6 +98,9 @@ mode = "plaintext"
 - audit 必须装在 confirm 之前（更外层）才能读到这些键。
 - audit 对单个值限 256 字节，超长的 reason/title 会被截断。
 - confirm 自己仍会输出一行 JSON 审计日志（`[mcp] confirm: {...}`），不装 audit 的部署也有记录。
+- 客户端在 `_meta.purpose` 里给了调用目的时，卡片在参数行之前多一行 `plain_text` 的「调用目的（模型自述）」
+  （≤ 300 字节，随按钮 value 回传，点击后的结果卡保留），JSON 审计日志带 `purpose` 字段，
+  audit 的 `Event.Purpose` 同样记录。它由模型填写，只供审批人参考。
 - Go 代码里可以用导出常量读取，例如 `confirm.MetaDecision`。
 
 ## 部署前提

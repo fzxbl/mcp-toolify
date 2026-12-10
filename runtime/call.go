@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -60,6 +62,32 @@ const (
 	MetaDeniedBy   = "denied_by"
 	MetaDenyReason = "deny_reason"
 )
+
+// RequestMetaPurpose 是客户端在 tools/call 的 _meta 里写调用目的的键。
+// 值是模型自述（例如 dsh-feishu-identity 把模型填的 call_purpose 放到这里），
+// 只供审计与人工确认时参考，**不可作为任何权限判断的依据**。
+const RequestMetaPurpose = "purpose"
+
+// PurposeMaxBytes 是 Purpose() 返回值的字节上限，超出按 UTF-8 字符边界截断。
+const PurposeMaxBytes = 1024
+
+// Purpose 返回客户端 _meta 里自述的调用目的：去首尾空白、截到 PurposeMaxBytes；
+// 缺失、非字符串或为空时返回空串。只读 RequestMeta，不写任何地方。
+func (c *Call) Purpose() string {
+	if c == nil {
+		return ""
+	}
+	s, _ := c.RequestMeta[RequestMetaPurpose].(string)
+	s = strings.TrimSpace(s)
+	if len(s) <= PurposeMaxBytes {
+		return s
+	}
+	cut := PurposeMaxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
 
 // SetMeta 往 Meta 写值，Meta 为 nil 时自动初始化。
 func (c *Call) SetMeta(key string, val any) {
