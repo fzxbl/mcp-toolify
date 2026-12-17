@@ -24,6 +24,20 @@ import (
 // Config 是 server 启动配置（runtime.Config 的别名，外部只需 import 本包）。
 type Config = runtime.Config
 
+type CompactPolicy = runtime.CompactPolicy
+
+// AutoCompact groups eligible tools by group label or package above the default thresholds.
+func AutoCompact() *CompactPolicy { return &CompactPolicy{Mode: "auto"} }
+
+// CompactPackages selects whole packages without size thresholds.
+func CompactPackages(packages ...string) *CompactPolicy {
+	p := &CompactPolicy{Mode: "groups"}
+	for _, pkg := range packages {
+		p.Groups = append(p.Groups, CompactGroup{Package: pkg})
+	}
+	return p
+}
+
 type CompactGroup = runtime.CompactGroup
 type CompactRoute = runtime.CompactRoute
 

@@ -341,3 +341,13 @@ deny = ["!risk", "!capability", "dangerous=true"]
 # max_total_mib = 512
 # on_error = "deny"
 
+
+# Optional progressive discovery / 可选渐进式披露。取消下面的注释开启自动汇聚。
+# [compact]
+# mode = "auto"
+# group_by = "group"
+# match = "pkg in (inventory,quota)"
+# exclude = ["capability=exec", "name=inventory__docs"]
+# min_tools = 8
+# min_schema_bytes = 8192
+# page_size = 10

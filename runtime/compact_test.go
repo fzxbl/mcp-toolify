@@ -17,14 +17,17 @@ func compactFixture(t *testing.T, match string) *Registry {
 	type input struct {
 		ID int64 `json:"id"`
 	}
-	return New(Config{Compact: []CompactGroup{group}}, func(s *mcp.Server, _ RegisterOptions) {
+	r := New(Config{Compact: []CompactGroup{group}}, func(s *mcp.Server, _ RegisterOptions) {
 		for _, name := range []string{"alpha", "beta"} {
 			AddTool(s, &mcp.Tool{Name: name, Description: "query " + name}, func(context.Context, *mcp.CallToolRequest, input) (*mcp.CallToolResult, any, error) {
 				return nil, nil, nil
 			}, "demo", map[string]string{"group": "api", "operation": "service." + name, "capability": "read"})
 		}
 	})
+	t.Cleanup(func() { r.RunStop(context.Background()) })
+	return r
 }
+
 func TestCompactMemberAuth(t *testing.T) {
 	r := compactFixture(t, "capability=read")
 	if r.err != nil {

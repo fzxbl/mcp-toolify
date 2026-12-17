@@ -117,9 +117,14 @@ func New(cfg Config, registrar Registrar) *Registry {
 	// 这里只尽力读这一个键；文件读不到或写错时按默认（关）处理，错误由 Mount/Handlers 里的
 	// loadBase 统一报——New 不提前失败，与其它配置项的报错时机一致。
 	SetOutputDescEnabled(peekOutputDesc(cfg.ConfigPath))
+	policy, err := r.compactPolicy()
+	if err != nil {
+		r.err = err
+		return r
+	}
 	if registrar != nil {
-		if len(cfg.Compact) > 0 {
-			r.registerCompact(registrar)
+		if policy != nil {
+			r.registerCompact(registrar, policy)
 		} else {
 			registrar(r.srv, opts)
 		}
@@ -571,6 +576,7 @@ func (r *Registry) build() (http.Handler, error) {
 }
 
 func (r *Registry) buildOnceBody() (http.Handler, error) {
+	defer compactRegistrations.Delete(r.srv)
 	if err := r.loadBase(); err != nil {
 		return nil, err
 	}
@@ -594,6 +600,13 @@ func (r *Registry) buildOnceBody() (http.Handler, error) {
 	// 端口还没接流——正是「启动失败」这个动作还来得及的最后一刻。
 	if err := r.runOnBuild(); err != nil {
 		return nil, err
+	}
+
+	if r.compact != nil {
+		if err := r.compact.validateRegistrations(); err != nil {
+			return nil, err
+		}
+		r.srv.AddReceivingMiddleware(r.compact.skipHiddenPages)
 	}
 
 	// 基座中间件与插件链一起交给适配层：token 准入固定在最前，插件按安装顺序排在其后。

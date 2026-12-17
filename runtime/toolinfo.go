@@ -1,9 +1,10 @@
 package runtime
 
 import (
-	"github.com/google/jsonschema-go/jsonschema"
+	"encoding/json"
 	"sync"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -60,11 +61,24 @@ func copyLabels(m map[string]string) map[string]string {
 func AddTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out],
 	pkg string, labels map[string]string) {
 	info := ToolInfo{Name: t.Name, Pkg: pkg, Labels: copyLabels(labels)}
-	setToolLabels(info)
 	if v, ok := compactRegistrations.Load(s); ok {
-		list := v.(*[]capturedTool)
-		*list = append(*list, capturedTool{t, info, func() (*jsonschema.Schema, error) { return jsonschema.For[In](nil) }})
+		cat := v.(*compactCatalog)
+		if cat.hidden[t.Name] || cat.entries[t.Name] != nil {
+			cat.conflict = t.Name
+			return
+		}
+		if cat.capturing {
+			tool := *t
+			cat.tools = append(cat.tools, capturedTool{
+				tool: &tool, info: info,
+				inputSchema: sync.OnceValues(func() (*jsonschema.Schema, error) {
+					return compactInputSchema[In](&tool)
+				}),
+				decode: func(raw json.RawMessage) error { var in In; return json.Unmarshal(raw, &in) },
+			})
+		}
 	}
+	setToolLabels(info)
 	mcp.AddTool(s, t, h)
 }
 

@@ -191,6 +191,71 @@ MCP 端点落在 `prefix` 本身，插件路由落在 `prefix + "/plugin"` 之�
 
 所有副本必须使用一致的路由前缀，并正确配置 `SelfAddr`（本副本直连 host:port，即副本身份）与 peer 列表或服务发现；交给外部的链接取 `PublicBaseURL`，它可以是域名/VIP。当前副本间转发使用明文 HTTP，并透传调用方的 Bearer token；跨机部署需要在 peer 之间增加 TLS，或改用内部凭据。详见 [owner routing 文档](docs/owner-routing.zh-CN.md)。
 
+## Compact 渐进式工具发现
+
+保持原来的 Go 函数和生成命令。已有 `capability=read,risk=none` 或 `capability=write,risk=high` 标签的工具可以直接参与自动汇聚。在已有 `mcp.toml` 的顶层配置之后添加独立的表，重启服务并刷新客户端工具列表。
+
+```toml
+[compact]
+mode = "auto"
+```
+
+例如 `inventory` 包有 20 个读工具时，客户端可以这样查询节点。
+
+1. 调用 `inventory__help`，传 `{"query":"node list","detail":"auto"}`。唯一命中时返回操作摘要和 `params_schema`。
+2. 调用摘要里的 `entry`，例如 `inventory__read`，传 `{"operation":"node_list","params":{"cluster":"c"}}`。无参传 `params:{}`。已知参数可以直接执行。
+
+### 只汇聚指定工具
+
+显式分组不受数量阈值影响。以下示例复用原有 selector，保留文档和终端工具。没有配置路由时自动生成读写入口，空入口不会出现在列表中。
+
+```toml
+[compact]
+mode = "groups"
+exclude = ["capability=exec"]
+
+[[compact.groups]]
+package = "inventory"
+match = "risk in (none,high)"
+exclude = ["name=inventory__docs"]
+description = "查询和管理库存。空参列服务，query 搜索，operation 查看参数和执行入口。"
+```
+
+如果只需改变分组方式，可在上面的表里设 `name = "assets"`，默认入口就变成 `assets__help`、`assets__read` 和 `assets__write`。跨包时省略 package，填写 name 和 `match = "pkg in (inventory,quota)"`。package、group 标签和 match 同时提供时必须全部匹配。
+
+### 自定义自动规则和路由
+
+```toml
+[compact]
+mode = "auto"
+match = "pkg in (inventory,quota),!internal"
+group_by = "domain"
+exclude = ["name=inventory__docs", "standalone"]
+min_tools = 8
+min_schema_bytes = 8192
+page_size = 10
+
+[[compact.routes]]
+name = "{group}__query"
+match = "capability in (read,inspect),risk=none"
+labels = { capability = "read", risk = "none" }
+description = "查询 {group}，用 {help} 查看参数。"
+
+[[compact.routes]]
+name = "{group}__change"
+match = "capability=write,risk=high"
+labels = { capability = "write", risk = "high" }
+```
+
+- `mode` 可选 `off`、`groups`、`auto`。仅声明 `[[compact.groups]]` 时默认 groups。未配置时框架沿用原始工具。Go 设置 `cfg.CompactPolicy = toolify.AutoCompact()` 或 `toolify.CompactPackages("inventory", "quota")` 可覆盖文件策略。优先级为 `Config.CompactPolicy`、文件 `[compact]`、旧的 `Config.Compact`。
+- 只处理 `toolify.New` 同步 registrar 内通过注册过滤且由 `runtime.AddTool` 登记的工具。全局 match、各分组 match、路由 match 都在原工具完整标签（含 name、pkg）上执行。exclude 列表中命中任意一项即排除。排除后保留独立入口。要彻底禁用工具，请使用注册过滤或 Token 授权。
+- 自动模式先应用显式分组。剩余工具按 `group_by` 指定的标签汇聚，默认取 group，缺失或为空时取 pkg。指定 `group_by = "pkg"` 可始终按包汇聚。带 `compact=false` 的工具保持独立。自动模式跳过已登记属主路由的工具，显式分组请排除这些工具。
+- 自动分组在成员数达到 8 或输入 Schema 的 JSON 总字节数达到 8192 时生效，且必须减少入口数量。单独设置一个正阈值时只判断该项，两者均为 0 时使用默认值。阈值在注册过滤后、Token 准入前计算。
+- 默认路由分别匹配 `capability=read,risk=none` 和 `capability=write,risk=high`。自定义 `[[compact.routes]]` 替换默认值，`[[compact.groups.routes]]` 只覆盖所在组。路由名使用完整工具名或 `{group}` 模板。组的 help 可指定完整帮助入口名，路由描述可引用 `{help}`。未匹配路由时自动组保留独立工具并告警，显式组启动失败。多组或多路由冲突、重复 operation、重复入口也会报错。
+- operation 优先使用 `operation` 标签，否则去掉工具名的 `包名__` 前缀。可选 `service=alarm_rules` 会把 `alarm_rules_list` 转成 `alarm_rules.list`。不猜测下划线的层次。服务名取 service、带点操作的首段或包名。可在 `mcp:labels` 加 `keywords=节点 GPU 机器` 提高命中率。
+- help 空参列授权范围内的服务。service 和 query 可组合，匹配操作名、描述、关键词和参数名，支持用空格分词。按返回的 next_offset 续页，每页默认 10 条，limit 可指定 1 到 100。detail 默认为 summary，auto 在唯一匹配或唯一精确操作名命中时附带 Schema。传 operation 可直接查看完整参数。参数错误返回 INVALID_PARAMS，可修正后重试。
+- Token allow 必须匹配原成员。入口的 deny 也生效。成员禁止直调，插件仍按原名、标签、参数执行，Call.Meta 增加 compact.entry 和 compact.operation。审计记录聚合准入拒绝，省略被拒参数。SDK 最终执行原有强类型 Handler。服务组装完成后不要修改底层 SDK 注册表。
+
 ## 文档索引
 
 - [代码生成](docs/code-generation.zh-CN.md)
@@ -205,21 +270,3 @@ MCP 端点落在 `prefix` 本身，插件路由落在 `prefix + "/plugin"` 之�
 ## 许可
 
 MIT，见 [LICENSE](./LICENSE)。
-
-## Compact Mode（可选）
-
-在 `toolify.New` 的同步 registrar 中用 `runtime.AddTool` 注册成员，例如生成注解 `// mcp:labels=group=inventory,operation=node.list,capability=read`。配置示例：
-
-```go
-cfg.Compact = []toolify.CompactGroup{{
-    Package: "inventory", Group: "inventory", Help: "inventory__help", Description: "按 service、query 或 operation 查询",
-    Routes: []toolify.CompactRoute{{
-        Name: "inventory__read", Match: "capability=read", Description: "按 operation 和 params 读取",
-        Labels: map[string]string{"capability":"read"},
-    }},
-}}
-```
-
-未配置时保持原行为。只收录通过注册过滤的指定包和组；每个成员必须有组内唯一 operation，且恰好匹配一条路由。支持自动推导输入或显式 `*jsonschema.Schema`。不要在 registrar 返回后覆盖成员或入口。空路由不暴露。入口是原授权的视图：allow 必须匹配原成员，仅允许入口不会授予成员权限；显式 deny 入口也生效。隐藏成员不能直调。
-
-help 空参列服务，`service` 或 `query` 查摘要（每页 10 条，`offset` 续页），`operation` 查完整 `params_schema`。调用返回的 `entry`，传 `{"operation":"node.list","params":{}}`。在插件前解析并校验，插件看到原工具、标签和参数；`Call.Meta` 补充 `compact.entry` 和 `compact.operation`。audit 也记录聚合准入拒绝，不保存被拒的原始参数。最终仍由原 SDK typed handler 执行。

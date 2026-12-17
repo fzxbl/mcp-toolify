@@ -16,6 +16,8 @@ import (
 type Config struct {
 	// Compact groups apply to tools registered during New. Empty preserves legacy exposure.
 	Compact []CompactGroup
+	// CompactPolicy overrides the file's [compact] section and Compact fallback.
+	CompactPolicy *CompactPolicy
 	// Addr 是 HTTP 监听地址，例如 ":8080"；为空时由系统分配端口。
 	Addr string
 	// SelfAddr 是**本副本可直连**的 host:port（如 10.1.2.3:8011）。它是副本身份：

@@ -1,11 +1,14 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -14,54 +17,79 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// CompactGroup projects registrar tools bearing group=<Group> and operation=<alias>.
-// Every member must match exactly one route. Entry names are virtual: authority
-// comes from the original member, never from an allow on the entry alone.
-type CompactGroup struct {
-	Group, Package, Help, Description string
-	Routes                            []CompactRoute
-}
-type CompactRoute struct {
-	Name, Match, Description string
-	Labels                   map[string]string
-}
-
 type compactMember struct {
-	Operation   string `json:"operation"`
-	Entry       string `json:"entry"`
-	Description string `json:"description"`
-	Risk        string `json:"risk,omitempty"`
-	name        string
-	labels      map[string]string
-	schema      *jsonschema.Resolved
-	route       *compactEntry
+	Operation                   string `json:"operation"`
+	Entry                       string `json:"entry"`
+	Description                 string `json:"description"`
+	Risk                        string `json:"risk,omitempty"`
+	name                        string
+	labels                      map[string]string
+	schema                      *jsonschema.Resolved
+	route                       *compactEntry
+	decode                      func(json.RawMessage) error
+	service, searchName, search string
 }
 type compactEntry struct {
-	labels  map[string]string
-	members []*compactMember
-	help    bool
+	labels      map[string]string
+	members     []*compactMember
+	help        bool
+	pageSize    int
+	byOperation map[string]*compactMember
 }
 type compactCatalog struct {
-	onReject func(context.Context, *Call, *Result)
-	hidden   map[string]bool
-	entries  map[string]*compactEntry
+	capturing bool
+	tools     []capturedTool
+	conflict  string
+	onReject  func(context.Context, *Call, *Result)
+	hidden    map[string]bool
+	entries   map[string]*compactEntry
 }
 
 // Capture only this server's synchronous registrar. Global Tools() may include
 // tools from other servers or earlier launches with a different Match filter.
-var compactRegistrations sync.Map // *mcp.Server -> *[]capturedTool
+var compactRegistrations sync.Map // *mcp.Server -> *compactCatalog until build/stop
 type capturedTool struct {
-	tool  *mcp.Tool
-	info  ToolInfo
-	infer func() (*jsonschema.Schema, error)
+	tool        *mcp.Tool
+	info        ToolInfo
+	decode      func(json.RawMessage) error
+	inputSchema func() (*jsonschema.Schema, error)
 }
 
-func (r *Registry) registerCompact(registrar Registrar) {
-	var tools []capturedTool
-	compactRegistrations.Store(r.srv, &tools)
-	defer compactRegistrations.Delete(r.srv)
+// Match the SDK's schema inference for pointers, any and explicit schemas.
+func compactInputSchema[In any](tool *mcp.Tool) (*jsonschema.Schema, error) {
+	if tool.InputSchema != nil {
+		if schema, ok := tool.InputSchema.(*jsonschema.Schema); ok {
+			return schema, nil
+		}
+		b, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			return nil, err
+		}
+		var schema jsonschema.Schema
+		if err := json.Unmarshal(b, &schema); err != nil {
+			return nil, err
+		}
+		return &schema, nil
+	}
+	typ := reflect.TypeFor[In]()
+	if typ == reflect.TypeFor[any]() {
+		return &jsonschema.Schema{Type: "object"}, nil
+	}
+	if typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	return jsonschema.ForType(typ, nil)
+}
+
+func (r *Registry) registerCompact(registrar Registrar, cfg *CompactPolicy) {
+	cat := &compactCatalog{capturing: true, hidden: map[string]bool{}, entries: map[string]*compactEntry{}}
+	compactRegistrations.Store(r.srv, cat)
+	// Keep names reserved while plugins install additional tools.
+	r.OnStop(func() { compactRegistrations.Delete(r.srv) })
 	registrar(r.srv, r.opts)
-	cat := &compactCatalog{hidden: map[string]bool{}, entries: map[string]*compactEntry{}}
+	cat.capturing = false
+	tools := cat.tools
+	cat.tools = nil
 	names := map[string]bool{}
 	for _, t := range tools {
 		if names[t.info.Name] {
@@ -70,81 +98,69 @@ func (r *Registry) registerCompact(registrar Registrar) {
 		}
 		names[t.info.Name] = true
 	}
-	for _, g := range r.cfg.Compact {
-		if err := cat.add(r.srv, g, tools, names); err != nil {
-			r.err = fmt.Errorf("compact %s: %w", g.Group, err)
+	plans, err := cfg.plan(tools)
+	if err != nil {
+		r.err = fmt.Errorf("compact: %w", err)
+		return
+	}
+	for _, plan := range plans {
+		if err := cat.add(r.srv, plan, names, cfg.PageSize); err != nil {
+			r.err = fmt.Errorf("compact %s: %w", plan.group.Name, err)
 			return
 		}
 	}
+	logf(context.Background(), slog.LevelInfo, "[mcp] compact: mode=%s members=%d entries=%d", cfg.Mode, len(cat.hidden), len(cat.entries))
 	r.compact = cat
 }
 
-func (cat *compactCatalog) add(s *mcp.Server, g CompactGroup, tools []capturedTool, names map[string]bool) error {
-	if g.Group == "" || g.Package == "" || len(g.Routes) == 0 {
-		return fmt.Errorf("missing group, package or routes")
-	}
-	filters := make([]selector.Selector, len(g.Routes))
+func (cat *compactCatalog) add(s *mcp.Server, plan *compactPlan, names map[string]bool, pageSize int) error {
+	g := plan.group
 	entries := make([]*compactEntry, len(g.Routes))
-	for i, route := range g.Routes {
-		filter, err := selector.Parse(route.Match)
-		if err != nil {
-			return err
-		}
-		filters[i] = filter
-		entries[i] = &compactEntry{}
+	for i := range entries {
+		entries[i] = &compactEntry{byOperation: map[string]*compactMember{}}
 	}
-	help := &compactEntry{help: true}
-	aliases := map[string]bool{}
-	for _, t := range tools {
-		if t.info.Pkg != g.Package || t.info.Labels["group"] != g.Group {
-			continue
-		}
+	help := &compactEntry{help: true, pageSize: pageSize, byOperation: map[string]*compactMember{}}
+	for _, t := range plan.members {
 		labels := t.info.AllLabels()
-		op := labels["operation"]
-		if op == "" || aliases[op] || cat.hidden[t.info.Name] {
-			return fmt.Errorf("missing or duplicate operation on %s", t.info.Name)
+		op := operationFor(t.info)
+		if op == "" || help.byOperation[op] != nil {
+			return fmt.Errorf("missing or duplicate operation %q on %s", op, t.info.Name)
 		}
-		aliases[op] = true
-		idx := -1
-		for i, f := range filters {
-			if f.Match(labels) {
-				if idx >= 0 {
-					return fmt.Errorf("ambiguous route for %s", op)
-				}
-				idx = i
-			}
-		}
-		if idx < 0 {
-			return fmt.Errorf("no route for %s", op)
-		}
-		schema, ok := t.tool.InputSchema.(*jsonschema.Schema)
-		if t.tool.InputSchema == nil {
-			var err error
-			schema, err = t.infer()
-			if err != nil {
-				return err
-			}
-		} else if !ok || schema == nil {
-			return fmt.Errorf("%s needs explicit *jsonschema.Schema", op)
-		}
-		resolved, err := schema.Resolve(nil)
+		schema, err := t.inputSchema()
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", op, err)
 		}
-		m := &compactMember{op, g.Routes[idx].Name, t.tool.Description, labels["risk"], t.info.Name, labels, resolved, entries[idx]}
+		resolved, err := schema.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
+		if err != nil {
+			return fmt.Errorf("%s: %w", op, err)
+		}
+		route := entries[t.routeIndex]
+		m := &compactMember{
+			Operation: op, Entry: g.Routes[t.routeIndex].Name,
+			Description: t.tool.Description, Risk: labels["risk"],
+			name: t.info.Name, labels: labels, schema: resolved, route: route, decode: t.decode,
+		}
+		m.index()
 		cat.hidden[m.name] = true
-		entries[idx].members = append(entries[idx].members, m)
-		help.members = append(help.members, m)
+		for _, e := range []*compactEntry{route, help} {
+			e.members = append(e.members, m)
+			e.byOperation[op] = m
+		}
 	}
 	register := func(e *compactEntry, name, desc string, labels map[string]string, schema *jsonschema.Schema) error {
+		if len(e.members) == 0 {
+			return nil
+		}
 		if name == "" || names[name] {
 			return fmt.Errorf("empty or duplicate entry %q", name)
 		}
 		names[name] = true
-		if len(e.members) == 0 {
-			return nil
+
+		pkg := g.Package
+		if pkg == "" {
+			pkg = g.Name
 		}
-		info := ToolInfo{name, g.Package, labels}
+		info := ToolInfo{name, pkg, labels}
 		e.labels = info.AllLabels()
 		setToolLabels(info)
 		cat.entries[name] = e
@@ -178,6 +194,8 @@ type compactHelp struct {
 	Operation string `json:"operation,omitempty" jsonschema:"Exact operation for full params schema"`
 	Query     string `json:"query,omitempty" jsonschema:"Search operation or description"`
 	Service   string `json:"service,omitempty" jsonschema:"Filter by service"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"Maximum summaries for this page (1-100)"`
+	Detail    string `json:"detail,omitempty" jsonschema:"auto includes params_schema for a unique search result; default summary"`
 	Offset    int    `json:"offset,omitempty" jsonschema:"Next page offset"`
 }
 
@@ -222,34 +240,139 @@ func (cat *compactCatalog) resolve(ctx context.Context, rule *tokenRule, c *Call
 	if e == nil {
 		return ctx, nil
 	}
-	if !cat.visible(rule, &mcp.Tool{Name: c.Tool}) {
-		return deny("entry not available")
-	}
 	if e.help {
+		if !cat.visible(rule, &mcp.Tool{Name: c.Tool}) {
+			return deny("entry not available")
+		}
 		return context.WithValue(ctx, compactRuleKey{}, rule), nil
+	}
+	invalid := func(reason string) (context.Context, *Result) {
+		c.SetMeta("compact.error", "INVALID_PARAMS")
+		res := &Result{Tool: ToolError(fmt.Errorf("INVALID_PARAMS: %s", reason))}
+		if cat.onReject != nil {
+			cat.onReject(ctx, c, res)
+		}
+		return ctx, res
 	}
 	var in map[string]json.RawMessage
 	var op string
-	if json.Unmarshal(c.Args, &in) != nil || len(in) != 2 || json.Unmarshal(in["operation"], &op) != nil || len(in["params"]) == 0 {
-		return deny("expected operation and params")
+	if json.Unmarshal(c.Args, &in) != nil || len(in) != 2 || json.Unmarshal(in["operation"], &op) != nil || op == "" || len(in["params"]) == 0 {
+		return invalid("expected operation and params")
 	}
-	for _, m := range e.members {
-		if m.Operation != op || !e.allows(rule, m) {
-			continue
-		}
-		var obj map[string]any
-		if json.Unmarshal(in["params"], &obj) != nil || obj == nil {
-			return deny("params must be an object")
-		}
-		c.SetMeta("compact.entry", c.Tool)
-		c.SetMeta("compact.operation", op)
-		if err := m.schema.Validate(obj); err != nil {
-			return deny("invalid params for " + op + "; inspect help schema")
-		}
-		c.Tool, c.Args, c.Labels = m.name, in["params"], copyLabels(m.labels)
-		return ctx, nil
+	m := e.byOperation[op]
+	if m == nil || !e.allows(rule, m) {
+		return deny("operation not available on this entry")
 	}
-	return deny("operation not available on this entry")
+	c.SetMeta("compact.entry", c.Tool)
+	c.SetMeta("compact.operation", op)
+	raw := in["params"]
+	var obj map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&obj) != nil || obj == nil {
+		return invalid("params must be an object")
+	}
+	for _, key := range m.schema.Schema().Required {
+		if _, ok := obj[key]; !ok {
+			return invalid("missing required field " + key + " for " + op)
+		}
+	}
+	// Never echo validation errors: they may include raw argument values.
+	normalizeNumbers(obj)
+	if err := m.schema.ApplyDefaults(&obj); err != nil {
+		return invalid("invalid defaults for " + op)
+	}
+	if err := m.schema.Validate(obj); err != nil {
+		return invalid("invalid params for " + op + "; inspect help schema")
+	}
+	if err := m.decode(raw); err != nil {
+		// Like the SDK, allow 1.0 and 1e2 for integer fields. Only retry
+		// against the normalized instance, never replace the actual raw arguments.
+		normalized, err := json.Marshal(obj)
+		if err != nil || m.decode(normalized) != nil {
+			return invalid("cannot decode params for " + op + "; check field types and numeric ranges")
+		}
+	}
+	c.Tool, c.Args, c.Labels = m.name, raw, copyLabels(m.labels)
+	return ctx, nil
+}
+
+// jsonschema treats json.Number as a string. Keep integer identifiers precise
+// when validating the decoded copy; the SDK still receives the original bytes.
+func normalizeNumbers(v any) any {
+	switch n := v.(type) {
+	case map[string]any:
+		for k, x := range n {
+			n[k] = normalizeNumbers(x)
+		}
+	case []any:
+		for i, x := range n {
+			n[i] = normalizeNumbers(x)
+		}
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return i
+		}
+		if u, err := strconv.ParseUint(n.String(), 10, 64); err == nil {
+			return u
+		}
+		f, err := n.Float64()
+		if err != nil {
+			return n
+		}
+		return f
+	}
+	return v
+}
+
+func (cat *compactCatalog) validateRegistrations() error {
+	if cat.conflict != "" {
+		return fmt.Errorf("compact: duplicate tool or entry %q", cat.conflict)
+	}
+	// Owner forwarding reads the outer tool name and its top-level arguments
+	// before the compact envelope is unpacked.
+	for name := range cat.hidden {
+		if _, ok := ownerRoutedParam(name); ok {
+			return fmt.Errorf("compact: owner-routed tool %s must remain standalone (exclude name=%s)", name, name)
+		}
+	}
+	return nil
+}
+
+// The SDK paginates before middleware runs. Skip pages containing only hidden
+// members inside the plugin chain, so a list request still creates one audit event.
+func (cat *compactCatalog) skipHiddenPages(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		list, ok := req.(*mcp.ListToolsRequest)
+		if !ok || method != "tools/list" {
+			return next(ctx, method, req)
+		}
+		for {
+			result, err := next(ctx, method, list)
+			page, ok := result.(*mcp.ListToolsResult)
+			if err != nil || !ok || page == nil {
+				return result, err
+			}
+			visible := make([]*mcp.Tool, 0, len(page.Tools))
+			for _, t := range page.Tools {
+				if !cat.hidden[t.Name] {
+					visible = append(visible, t)
+				}
+			}
+			if len(visible) > 0 || page.NextCursor == "" {
+				page.Tools = visible
+				return page, nil
+			}
+			copyReq := *list
+			params := mcp.ListToolsParams{}
+			if list.Params != nil {
+				params = *list.Params
+			}
+			params.Cursor = page.NextCursor
+			copyReq.Params = &params
+			list = &copyReq
+		}
+	}
 }
 
 // OnCompactReject reports admission failures to an audit sink without executing

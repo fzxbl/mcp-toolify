@@ -193,6 +193,27 @@ Stateful resources use owned IDs to encode the owning replica. Register a tool a
 
 All replicas must use the same route prefix and configure `SelfAddr` (this replica's direct `host:port`, i.e. its identity) plus peer addresses or service discovery correctly; links handed outward come from `PublicBaseURL`, which may be a domain or VIP. Replica forwarding currently uses plain HTTP and passes through the caller's Bearer token. For cross-host deployments, add TLS between peers or replace pass-through with an internal credential. See the [owner routing documentation](docs/owner-routing.md).
 
+## Progressive tool discovery
+
+Append this table after the top-level settings in your existing MCP configuration.
+
+```toml
+[compact]
+mode = "auto"
+```
+
+Keep your generated handlers and existing labels. Tools labeled `capability=read,risk=none` or `capability=write,risk=high` qualify for the default routes. Auto mode groups by the `group` label, falling back to the package. Groups must reduce the number of public tools and reach 8 members or 8192 bytes of input schemas. Use `compact=false` to keep an individual tool standalone.
+
+To compact one package at any size, use this configuration instead.
+
+```toml
+[[compact.groups]]
+package = "inventory"
+exclude = ["name=inventory__docs", "capability=exec"]
+```
+
+Call `inventory__help` with `{"query":"node list","detail":"auto"}`, then call the returned entry with `{"operation":"node_list","params":{}}` and fill in the required parameters. Member authorization and plugin labels are preserved. The Go equivalents are `cfg.CompactPolicy = toolify.AutoCompact()` and `cfg.CompactPolicy = toolify.CompactPackages("inventory")`. See the [selector, threshold and routing examples](README.zh-CN.md#compact-渐进式工具发现).
+
 ## Documentation index
 
 - [Code generation](docs/code-generation.md)
