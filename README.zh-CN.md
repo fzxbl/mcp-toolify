@@ -205,3 +205,21 @@ MCP 端点落在 `prefix` 本身，插件路由落在 `prefix + "/plugin"` 之�
 ## 许可
 
 MIT，见 [LICENSE](./LICENSE)。
+
+## Compact Mode（可选）
+
+在 `toolify.New` 的同步 registrar 中用 `runtime.AddTool` 注册成员，例如生成注解 `// mcp:labels=group=inventory,operation=node.list,capability=read`。配置示例：
+
+```go
+cfg.Compact = []toolify.CompactGroup{{
+    Package: "inventory", Group: "inventory", Help: "inventory__help", Description: "按 service、query 或 operation 查询",
+    Routes: []toolify.CompactRoute{{
+        Name: "inventory__read", Match: "capability=read", Description: "按 operation 和 params 读取",
+        Labels: map[string]string{"capability":"read"},
+    }},
+}}
+```
+
+未配置时保持原行为。只收录通过注册过滤的指定包和组；每个成员必须有组内唯一 operation，且恰好匹配一条路由。支持自动推导输入或显式 `*jsonschema.Schema`。不要在 registrar 返回后覆盖成员或入口。空路由不暴露。入口是原授权的视图：allow 必须匹配原成员，仅允许入口不会授予成员权限；显式 deny 入口也生效。隐藏成员不能直调。
+
+help 空参列服务，`service` 或 `query` 查摘要（每页 10 条，`offset` 续页），`operation` 查完整 `params_schema`。调用返回的 `entry`，传 `{"operation":"node.list","params":{}}`。在插件前解析并校验，插件看到原工具、标签和参数；`Call.Meta` 补充 `compact.entry` 和 `compact.operation`。audit 也记录聚合准入拒绝，不保存被拒的原始参数。最终仍由原 SDK typed handler 执行。

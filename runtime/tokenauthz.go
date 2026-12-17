@@ -314,7 +314,8 @@ func (a *TokenAuthz) allowed(tokenName string, labels map[string]string) bool {
 //     Subject.Token，一个中间件就能把自己提权成可见范围更大的 token。
 //   - 注册表里查不到 labels 的工具（直接注册在 mcp.Server 上、或忘了登记的外部工具）
 //     既不可见也不可执行（deny-by-default）；只隐藏不拦截等于没有访问控制。
-func (a *TokenAuthz) Middleware() Middleware {
+func (a *TokenAuthz) Middleware() Middleware { return a.middleware(nil) }
+func (a *TokenAuthz) middleware(cat *compactCatalog) Middleware {
 	return func(next Handler) Handler {
 		return func(ctx context.Context, c *Call) (*Result, error) {
 			// 本中间件是整条链的最外层，此刻还没有任何插件跑过，Subject.Token 仍是
@@ -333,6 +334,14 @@ func (a *TokenAuthz) Middleware() Middleware {
 			}
 			switch c.Method {
 			case "tools/call":
+				if cat != nil && (cat.hidden[c.Tool] || cat.entries[c.Tool] != nil) {
+					var rejection *Result
+					ctx, rejection = cat.resolve(ctx, rule, c)
+					if rejection != nil {
+						return rejection, nil
+					}
+					return next(ctx, c)
+				}
 				if ok, reason := checkCall(ctx, rule, c); !ok {
 					// 必须留一条日志：本中间件固定装在**插件链之前**，因此它的拒绝
 					// 根本不会到达 audit 插件（终审实测：只读 token 的三次越权尝试在
@@ -350,7 +359,17 @@ func (a *TokenAuthz) Middleware() Middleware {
 					return res, err
 				}
 				before := len(res.List.Tools)
-				res.List.Tools = visibleTools(ctx, rule, res.List.Tools)
+				if cat != nil && rule != nil {
+					visible := make([]*mcp.Tool, 0)
+					for _, tool := range res.List.Tools {
+						if cat.visible(rule, tool) {
+							visible = append(visible, tool)
+						}
+					}
+					res.List.Tools = visible
+				} else {
+					res.List.Tools = visibleTools(ctx, rule, res.List.Tools)
+				}
 				// 过滤发生在 next **返回之后**，所以链内的 audit 记到的是过滤**前**的
 				// 全量清单（终审实测：只读 token 的审计事件里有它根本看不到的写工具）。
 				// 这一行是「这个 token 实际看见了几个」的唯一信号；缺了它，复盘时会

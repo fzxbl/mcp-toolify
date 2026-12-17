@@ -14,6 +14,8 @@ import (
 // 监听、对外地址、配置文件、工具注册期过滤、必需插件、兄弟副本白名单。
 // spill 阈值、审计 header 这类能力相关配置由对应插件自己从 ConfigPath 解析。
 type Config struct {
+	// Compact groups apply to tools registered during New. Empty preserves legacy exposure.
+	Compact []CompactGroup
 	// Addr 是 HTTP 监听地址，例如 ":8080"；为空时由系统分配端口。
 	Addr string
 	// SelfAddr 是**本副本可直连**的 host:port（如 10.1.2.3:8011）。它是副本身份：

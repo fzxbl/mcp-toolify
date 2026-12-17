@@ -24,6 +24,9 @@ import (
 // Config 是 server 启动配置（runtime.Config 的别名，外部只需 import 本包）。
 type Config = runtime.Config
 
+type CompactGroup = runtime.CompactGroup
+type CompactRoute = runtime.CompactRoute
+
 // RegisterOptions 控制启用哪些生成的工具（按包名 / label selector 过滤）。
 type RegisterOptions = runtime.RegisterOptions
 

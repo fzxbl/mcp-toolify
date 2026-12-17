@@ -18,6 +18,7 @@ import (
 // 生命周期：New 构造并注册生成的工具 → 各插件 Install(r) → Start/Handlers 组装并运行。
 // 组装之后不应再调用注册类方法（Use/Tool/Route）：链与 handler 已定型，改它没效果。
 type Registry struct {
+	compact      *compactCatalog
 	cfg          Config
 	srv          *mcp.Server
 	opts         RegisterOptions
@@ -117,7 +118,11 @@ func New(cfg Config, registrar Registrar) *Registry {
 	// loadBase 统一报——New 不提前失败，与其它配置项的报错时机一致。
 	SetOutputDescEnabled(peekOutputDesc(cfg.ConfigPath))
 	if registrar != nil {
-		registrar(r.srv, opts)
+		if len(cfg.Compact) > 0 {
+			r.registerCompact(registrar)
+		} else {
+			registrar(r.srv, opts)
+		}
 	}
 	registered, filtered := opts.Counts()
 	// 计数是「selector 合法但 label 拼错导致 0 匹配」的唯一线索：Parse 抓不到它。
@@ -593,7 +598,7 @@ func (r *Registry) buildOnceBody() (http.Handler, error) {
 
 	// 基座中间件与插件链一起交给适配层：token 准入固定在最前，插件按安装顺序排在其后。
 	r.srv.AddReceivingMiddleware(asMCPMiddleware(
-		append([]Middleware{r.az.Middleware()}, r.mws...)))
+		append([]Middleware{r.az.middleware(r.compact)}, r.mws...)))
 
 	// Stateless：每个请求独立成会话，逐次重读 Authorization / 身份头，
 	// 从而支持「一个 agent 用同一条连接服务多人」的调用级身份透传。

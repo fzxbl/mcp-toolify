@@ -353,6 +353,14 @@ func Install(r *runtime.Registry) error {
 		d.stop()
 		current.CompareAndSwap(d, nil)
 	})
+	r.OnCompactReject(func(_ context.Context, c *runtime.Call, res *runtime.Result) {
+		// The envelope failed validation; never record unvalidated nested arguments.
+		safe := *c
+		safe.Args = nil
+		event := snapshot(&safe, sec)
+		fill(&event, &safe, res, nil, sec)
+		d.enqueue(event)
+	})
 	r.Use(middleware(sec, d))
 	return nil
 }
