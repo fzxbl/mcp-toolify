@@ -277,3 +277,15 @@ func TestMetaIdentityDoesNotTouchCallMeta(t *testing.T) {
 		t.Errorf("c.Meta = %v, want nil", c.Meta)
 	}
 }
+
+func TestMetaIdentityProvenance(t *testing.T) {
+	for _, tc := range []struct {
+		token, header string
+		trusted       bool
+	}{{"trusted", "", true}, {"plain", "", false}, {"trusted", "header", false}} {
+		_, c := metaIdentityRun(t, tc.token, tc.header, mcp.Meta{"mcp.user": "alice"})
+		if c.TrustedMetaIdentity != tc.trusted {
+			t.Errorf("%+v", tc)
+		}
+	}
+}

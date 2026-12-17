@@ -28,9 +28,9 @@ allow_requesters_env = "CONFIRM_ALLOW_REQUESTERS" # optional: env var NAME holdi
 - `confirm`: selector list, same syntax as other plugins. An empty list, a blank entry, or a syntax error fails startup (a plugin that gates nothing is a mistake).
 - `app_id`: Feishu app ID.
 - `app_secret_env` / `card_encrypt_key_env`: give the **environment variable names** only; secrets stay out of the config file. A missing name, or an unset/empty variable, fails startup.
-- `identity_type` (default `open_id`): requester ID type; one of `open_id`, `user_id`, `union_id`.
+- `identity_type` (default `open_id`): recipient ID type; one of `open_id`, `user_id`, `union_id`.
 - `timeout` (default `300s`): duration string, must be greater than 0.
-- `allow_requesters_env` (optional): the **environment variable name** holding the requester allowlist. Its value is a comma-separated list of requester IDs of the configured `identity_type`, e.g. `ou_aaa,ou_bbb`. Each entry is trimmed, empty entries are skipped, matching is case-sensitive.
+- `allow_requesters_env` (optional): the **environment variable name** holding the requester allowlist. Its value is a comma-separated list of business requester IDs (`Subject.ID`), e.g. `ou_aaa,ou_bbb`. Each entry is trimmed, empty entries are skipped, matching is case-sensitive.
   - Not set (or set to an empty string): no allowlist; behavior is unchanged.
   - Set, but the variable is not defined: startup fails, so a misspelled name cannot silently disable the allowlist.
   - Variable defined but empty: the allowlist is empty, every call that would get a card is rejected, and a Warn is logged at startup.
@@ -92,4 +92,6 @@ When the client sends a call purpose in `_meta.purpose`, the card shows an extra
 
 - **Configure the card callback as plaintext + signature.** Do not enable body encryption in the Feishu console. `card_encrypt_key_env` is used only for signature verification.
 - **Callback URL**: register `<public-base>/<mount-prefix>/plugin/confirm/callback` in the Feishu admin console, e.g. `/mcp/plugin/confirm/callback`. The route is public and protected by signature verification.
-- **The requester identity must come from a trusted identity channel** (a header or request `_meta`) and be an ID of the configured `identity_type`, so that `Subject.ID` is populated. Without an identity no card can be sent and the call is rejected.
+- **The requester identity must come from a trusted identity channel** (a header or request `_meta`) and, unless `recipient_meta_key` is set, match `identity_type`, so that `Subject.ID` is populated. Without an identity no card can be sent and the call is rejected.
+
+Set `recipient_meta_key = "feishu_{identity_type}"` to send and verify cards using a separate identity (e.g. `feishu_open_id`). The gateway must overwrite both IDs. The same trusted token must supply the business principal through request metadata. Missing recipient metadata denies the confirmation; the allowlist and audit still use `Subject.ID`.

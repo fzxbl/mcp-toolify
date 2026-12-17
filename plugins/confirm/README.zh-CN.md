@@ -37,7 +37,7 @@ allow_requesters_env = "CONFIRM_ALLOW_REQUESTERS" # 可选：存放发起人白�
 - `identity_type`（默认 `open_id`）：接收人 ID 类型，只能是 `open_id`、`user_id`、`union_id`。
 - `timeout`（默认 `300s`）：duration 字符串，必须大于 0。
 - `allow_requesters_env`（可选）：存放发起人白名单的**环境变量名**。变量值是逗号分隔的发起人 ID，
-  类型与 `identity_type` 一致，例如 `ou_aaa,ou_bbb`；每项去掉首尾空白，空项跳过，区分大小写。
+  使用业务 Subject.ID，例如 `alice,bob`；每项去掉首尾空白，空项跳过，区分大小写。
   - 不配（或配成空串）：不启用白名单，行为与以前一致。
   - 配了但变量未设置：启动失败，防止名字拼错导致白名单悄悄失效。
   - 变量设置为空：名单为空，所有要发卡的调用一律拒绝，启动时打一条 Warn。
@@ -110,5 +110,7 @@ mode = "plaintext"
 - **回调地址**：在飞书开放平台后台登记
   `<公网地址>/<挂载前缀>/plugin/confirm/callback`，例如 `/mcp/plugin/confirm/callback`。
   该路由是公开路由，靠签名校验保护。
-- **发起人身份必须来自可信身份通道**（请求头，或请求 `_meta`），且内容是 `identity_type`
+- **发起人身份必须来自可信身份通道**（请求头，或请求 `_meta`），未配置独立接收人时内容必须是 `identity_type`
   对应类型的 ID，这样 `Subject.ID` 才有值。没有身份就无从推送卡片，该调用被拒绝。
+
+配置 `recipient_meta_key = "feishu_{identity_type}"` 开启独立接收人，例如 `identity_type = "open_id"` 读取 `feishu_open_id`。只有基座从可信 token 的同一请求元数据解析出业务身份时才允许使用，网关必须覆盖两个身份。白名单、审计仍使用 Subject.ID，回调使用接收人。省略配置保持原行为。

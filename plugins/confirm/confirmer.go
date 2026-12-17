@@ -17,7 +17,7 @@ type Confirmer interface {
 // send 负责发出确认卡。生产环境中 Install 应将其设为 feishuClient 的闭包：
 //
 //	func(ctx context.Context, token string, op Operation) error {
-//	    return fs.SendConfirmCard(ctx, identityType, op.Requester, token, op, sec.ns)
+//	    return fs.SendConfirmCard(ctx, identityType, op.Recipient, token, op, sec.ns)
 //	}
 type feishuConfirmer struct {
 	w            *waiters
@@ -28,7 +28,7 @@ type feishuConfirmer struct {
 
 func (c *feishuConfirmer) Confirm(ctx context.Context, op Operation) (Decision, error) {
 	token := runtime.NewOwnedID()
-	ch, cancel := c.w.register(token, op.Requester)
+	ch, cancel := c.w.register(token, op.Recipient)
 	defer cancel()
 
 	if err := c.send(ctx, token, op); err != nil {

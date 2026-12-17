@@ -327,6 +327,7 @@ func (a *TokenAuthz) Middleware() Middleware {
 				if v, ok := c.RequestMeta[a.metaIdentityKey].(string); ok {
 					if v = strings.TrimSpace(v); v != "" {
 						c.Subject.ID = v
+						c.TrustedMetaIdentity = true
 					}
 				}
 			}

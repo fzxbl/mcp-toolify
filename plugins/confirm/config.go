@@ -47,13 +47,15 @@ type Section struct {
 	CardEncryptKeyEnv string `toml:"card_encrypt_key_env"`
 	// IdentityType 是接收人 ID 类型：open_id（默认）| user_id | union_id。
 	IdentityType string `toml:"identity_type"`
+	// RecipientMetaKey separates delivery from Subject.ID. Empty preserves the legacy single-ID contract.
+	RecipientMetaKey string `toml:"recipient_meta_key"`
 	// Timeout 是等待确认的时长（duration 字符串）；省略取 300s。
 	Timeout string `toml:"timeout"`
 	// Ns 是本实例的命名空间标签，写入卡片回调 value，用于多实例回调路由；省略即旧的单实例行为。
 	Ns string `toml:"ns"`
 	// Forward 是转发表：回调卡片携带的 ns 属于其它服务时，转发到对应 upstream（转发方式见 ForwardRule.Mode）。
 	Forward []ForwardRule `toml:"forward"`
-	// AllowRequestersEnv 是存放发起人白名单的环境变量名，值为逗号分隔的 ID（类型同 identity_type）。
+	// AllowRequestersEnv 是存放发起人白名单的环境变量名，值为逗号分隔的 ID（业务 Subject.ID，独立于收卡类型）。
 	// 省略即不启用；配了但变量未设置则启动失败；变量为空表示名单为空，走到发卡的调用全部拒绝。
 	AllowRequestersEnv string `toml:"allow_requesters_env"`
 
@@ -187,6 +189,9 @@ func (s Section) normalize() (Section, error) {
 		s.rules = append(s.rules, compiledRule{action: ActionConfirm, sel: sel, raw: expr, reason: "命中规则 " + expr, origin: fmt.Sprintf("selector %q", expr)})
 	}
 
+	if s.RecipientMetaKey != strings.TrimSpace(s.RecipientMetaKey) {
+		return s, fmt.Errorf("confirm: invalid recipient_meta_key")
+	}
 	switch s.IdentityType {
 	case "":
 		s.identityType = defaultIdentityType

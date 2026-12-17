@@ -35,7 +35,9 @@ type Call struct {
 	// RequestMeta 承载客户端 MCP 请求的 _meta（每请求浅拷贝，非 live map）：不可信、只读（插件不得修改），
 	// 与上面的 Meta（可信的插件间通道）严格隔离，二者不得互相写入。
 	RequestMeta mcp.Meta
-	Tools       func() []ToolInfo // 查全部工具，tools/list 过滤用；由基座在构造 Call 时填充，插件调用前判 nil
+	// TrustedMetaIdentity is set only when token authorization resolved Subject.ID from this request's metadata.
+	TrustedMetaIdentity bool
+	Tools               func() []ToolInfo // 查全部工具，tools/list 过滤用；由基座在构造 Call 时填充，插件调用前判 nil
 }
 
 // Result 是一次调用的结果。tools/call 用 Tool 字段，tools/list 用 List 字段，

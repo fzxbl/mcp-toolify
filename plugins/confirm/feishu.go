@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -31,6 +32,7 @@ const (
 // Operation 描述待确认的一次工具调用。
 type Operation struct {
 	Tool, MatchedSelector, Requester, Replica string
+	Recipient                                 string // Feishu delivery and callback identity, not the audit principal.
 	Labels                                    map[string]string
 	Params                                    json.RawMessage
 	// Rule 是命中的规则原文，Reason 是命中原因，Title 是渲染后的卡片标题；投影失败走兜底时 Rule 为空。
@@ -76,6 +78,7 @@ func (c *feishuClient) doJSON(ctx context.Context, path, bearer string, payload,
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		log.Printf("feishu_transport_failed path=%q error_type=%T", path, err)
 		return err
 	}
 	defer resp.Body.Close()
@@ -83,8 +86,19 @@ func (c *feishuClient) doJSON(ctx context.Context, path, bearer string, payload,
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("feishu %s: http %d: %s", path, resp.StatusCode, truncateBytes(string(body), 200))
+	// Do not log response bodies: they may contain credentials or card contents.
+	var status struct {
+		Code int `json:"code"`
+	}
+	if err := json.Unmarshal(body, &status); err != nil || resp.StatusCode/100 != 2 || status.Code != 0 {
+		log.Printf("feishu_request_failed path=%q http=%d code=%d log_id=%.128q", path, resp.StatusCode, status.Code, resp.Header.Get("X-Tt-Logid"))
+		if resp.StatusCode/100 != 2 {
+			return fmt.Errorf("feishu %s: http %d code %d", path, resp.StatusCode, status.Code)
+		}
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("feishu %s: code %d", path, status.Code)
 	}
 	return json.Unmarshal(body, out)
 }
@@ -96,8 +110,6 @@ func (c *feishuClient) tenantToken(ctx context.Context) (string, error) {
 		return c.token, nil
 	}
 	var res struct {
-		Code   int    `json:"code"`
-		Msg    string `json:"msg"`
 		Token  string `json:"tenant_access_token"`
 		Expire int    `json:"expire"`
 	}
@@ -106,8 +118,8 @@ func (c *feishuClient) tenantToken(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if res.Code != 0 || res.Token == "" {
-		return "", fmt.Errorf("feishu tenant_access_token: code %d: %s", res.Code, res.Msg)
+	if res.Token == "" {
+		return "", fmt.Errorf("feishu tenant_access_token: missing token")
 	}
 	// 提前 60 秒过期，避免边界时刻使用失效 token。
 	ttl := time.Duration(res.Expire)*time.Second - 60*time.Second
@@ -313,10 +325,7 @@ func (c *feishuClient) SendConfirmCard(ctx context.Context, receiveIDType, recei
 	if err != nil {
 		return err
 	}
-	var res struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-	}
+	var res struct{}
 	path := "/open-apis/im/v1/messages?receive_id_type=" + receiveIDType
 	err = c.doJSON(ctx, path, tat, map[string]string{
 		"receive_id": receiveID,
@@ -325,9 +334,6 @@ func (c *feishuClient) SendConfirmCard(ctx context.Context, receiveIDType, recei
 	}, &res)
 	if err != nil {
 		return err
-	}
-	if res.Code != 0 {
-		return fmt.Errorf("feishu send message: code %d: %s", res.Code, strings.TrimSpace(res.Msg))
 	}
 	return nil
 }

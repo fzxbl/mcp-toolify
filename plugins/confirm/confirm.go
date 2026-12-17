@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/fzxbl/mcp-toolify/runtime"
@@ -144,7 +145,18 @@ func middleware(sec Section, c Confirmer, emitLog func(confirmEvent)) runtime.Mi
 				emit(ev)
 				return runtime.DenyResult(call, Name, "需人工确认，但发起人不在确认白名单中"), nil
 			}
+			recipient := requester
+			if key := sec.RecipientMetaKey; key != "" {
+				key = strings.ReplaceAll(key, "{identity_type}", sec.identityType)
+				recipient, _ = call.RequestMeta[key].(string)
+				if !call.TrustedMetaIdentity || strings.TrimSpace(recipient) == "" || recipient != strings.TrimSpace(recipient) {
+					ev.Decision, ev.DecidedAt = "rejected", time.Now()
+					emit(ev)
+					return runtime.DenyResult(call, Name, "需人工确认，但缺少可信的飞书接收人身份"), nil
+				}
+			}
 			op := Operation{
+				Recipient:       recipient,
 				Tool:            call.Tool,
 				MatchedSelector: ev.MatchedSelector,
 				Requester:       requester,
@@ -209,7 +221,7 @@ func Install(r *runtime.Registry) error {
 		identityType: idType,
 		timeout:      sec.timeout,
 		send: func(ctx context.Context, token string, op Operation) error {
-			return fs.SendConfirmCard(ctx, idType, op.Requester, token, op, sec.ns)
+			return fs.SendConfirmCard(ctx, idType, op.Recipient, token, op, sec.ns)
 		},
 	}
 	log := r.Logger()

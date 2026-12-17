@@ -210,3 +210,26 @@ func TestMiddlewareCarriesPurpose(t *testing.T) {
 		t.Fatalf("events %+v", evs)
 	}
 }
+
+func TestSeparateRecipient(t *testing.T) {
+	for _, kind := range []string{"open_id", "user_id", "union_id"} {
+		sec := mwSection(t)
+		sec.identityType = kind
+		sec.RecipientMetaKey = "feishu_{identity_type}"
+		sec.allowlist = map[string]struct{}{"alice": {}}
+		f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+		c := hot("alice")
+		c.RequestMeta = map[string]any{"feishu_" + kind: "recipient"}
+		runMWWith(t, sec, f, c, nil)
+		c.TrustedMetaIdentity = true
+		_, _, n, ev := runMWWith(t, sec, f, c, nil)
+		if n != 1 || f.calls != 1 || f.op.Requester != "alice" || f.op.Recipient != "recipient" || ev[0].Requester != "alice" {
+			t.Fatal(kind, f.op)
+		}
+		c.RequestMeta = nil
+		runMWWith(t, sec, f, c, nil)
+		if f.calls != 1 {
+			t.Fatal("missing recipient accepted")
+		}
+	}
+}
