@@ -88,9 +88,9 @@ func New(c Config, bearer string) (*Client, error) {
 }
 
 type Claims struct {
-	Iss, Aud, AgentID, EntryAgentID, RootTaskID, OperationID, IdentityID, TenantKey, OpenID, UserID string
-	Tool, Service, Resource, SkillID, Effect, TaskID, ArgsDigest                                    string
-	Exp                                                                                             int64
+	Iss, Aud, AgentID, EntryAgentID, RootTaskID, OperationID, IdentityID, TenantKey, SenderTenantKey, OpenID, UserID string
+	Tool, Service, Resource, SkillID, Effect, TaskID, ArgsDigest                                                     string
+	Exp                                                                                                              int64
 }
 
 // Delegation is request-scoped. Keep the envelope out of the plugin metadata, tool handler and audit logs.
@@ -191,7 +191,18 @@ func (d *Client) verify(tool string, args []byte, meta map[string]any) *Delegati
 	return nil
 }
 
-func (d *Delegation) IdentityID() string        { return d.claims.IdentityID }
+func (d *Delegation) IdentityID() string { return d.claims.IdentityID }
+func (d *Delegation) TenantKey() string  { return d.claims.TenantKey }
+
+// LocalUserID is suitable for a tenant's cloud login cache and user allowlist.
+// A guest with the same user_id in another tenant must never inherit a grant.
+func (d *Delegation) LocalUserID() string {
+	if d.claims.TenantKey == "" || d.claims.SenderTenantKey != d.claims.TenantKey {
+		return ""
+	}
+	return d.claims.UserID
+}
+
 func (d *Delegation) OpenID() string            { return d.claims.OpenID }
 func (d *Delegation) UserID() string            { return d.claims.UserID }
 func (d *Delegation) Tool() string              { return d.claims.Tool }
@@ -208,8 +219,8 @@ func (d *Delegation) Digest() string      { return d.claims.ArgsDigest }
 func (d *Delegation) Deadline() time.Time { return time.Unix(d.claims.Exp, 0) }
 func (d *Delegation) IsWrite() bool       { return d.claims.Effect == "write" }
 
-func (d *Delegation) confirmationRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, method, d.issuer.URL+"/v1/confirmations"+path, body)
+func (d *Delegation) serviceRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, d.issuer.URL+path, body)
 	if err != nil {
 		return nil, err
 	}

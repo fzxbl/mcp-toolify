@@ -40,35 +40,10 @@ func exchange(ctx context.Context, d *Delegation, method, path string, body any)
 
 func exchangeOnce(ctx context.Context, d *Delegation, method, path string, body any) (confirmation, error) {
 	var out confirmation
-	var input io.Reader
-	if body != nil {
-		payload, err := json.Marshal(body)
-		if err != nil {
-			return out, errRemote
-		}
-		input = bytes.NewReader(payload)
+	if err := d.call(ctx, method, "/v1/confirmations"+path, body, &out); err != nil {
+		return out, err
 	}
-	req, err := d.confirmationRequest(ctx, method, path, input)
-	if err != nil {
-		return out, errRemote
-	}
-	res, err := remoteClient.Do(req)
-	if err != nil {
-		return out, errTransient
-	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 {
-		return out, errTransient
-	}
-	if res.StatusCode != http.StatusOK {
-		return out, errRemote
-	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 16385))
-	if err != nil {
-		return out, errTransient
-	}
-	if len(raw) > 16384 || json.Unmarshal(raw, &out) != nil ||
-		!idPattern.MatchString(out.ConfirmationID) || out.OperationID != d.OperationID() || out.Digest != d.Digest() || out.Effect != "EXECUTE" || !time.Now().Before(out.ExpiresAt) {
+	if !idPattern.MatchString(out.ConfirmationID) || out.OperationID != d.OperationID() || out.Digest != d.Digest() || out.Effect != "EXECUTE" || !time.Now().Before(out.ExpiresAt) {
 		return confirmation{}, errRemote
 	}
 	return out, nil
@@ -137,4 +112,38 @@ func (d *Delegation) Claim(ctx context.Context, timeout time.Duration, recheck f
 		return id, errRemote
 	}
 	return id, nil
+}
+
+func (d *Delegation) call(ctx context.Context, method, path string, body, result any) error {
+	var input io.Reader
+	if body != nil {
+		payload, err := json.Marshal(body)
+		if err != nil {
+			return errRemote
+		}
+		input = bytes.NewReader(payload)
+	}
+	req, err := d.serviceRequest(ctx, method, path, input)
+	if err != nil {
+		return errRemote
+	}
+	res, err := remoteClient.Do(req)
+	if err != nil {
+		return errTransient
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 {
+		return errTransient
+	}
+	if res.StatusCode != http.StatusOK {
+		return errRemote
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 16385))
+	if err != nil {
+		return errTransient
+	}
+	if len(raw) > 16384 || json.Unmarshal(raw, result) != nil {
+		return errRemote
+	}
+	return nil
 }
