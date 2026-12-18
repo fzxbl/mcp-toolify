@@ -62,6 +62,14 @@ func terminus(next mcp.MethodHandler, method string, req mcp.Request) Handler {
 		out := req
 		if ctr, ok := callToolRequest(req); ok {
 			params := *ctr.Params
+			if d := DelegationFromContext(ctx); d != nil {
+				if ctx.Err() != nil || !d.Matches(c) || !d.ready.CompareAndSwap(true, false) {
+					return DenyResult(c, "token_authz", "A2A 授权失效或执行参数已变更"), nil
+				}
+				params.Meta = c.RequestMeta
+				ctx = context.WithValue(ctx, operationContext{}, d.OperationID())
+				ctx = context.WithValue(ctx, delegationContext{}, (*Delegation)(nil))
+			}
 			params.Name = c.Tool
 			params.Arguments = c.Args
 			out = &mcp.CallToolRequest{Session: ctr.Session, Params: &params, Extra: ctr.Extra}

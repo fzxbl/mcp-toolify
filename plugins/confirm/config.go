@@ -30,6 +30,8 @@ type Config struct {
 
 // Section 是 [confirm] 段的字段集。所有错误配置都在 normalize 里失败启动，不静默取默认。
 type Section struct {
+	// InfraOnly disables local Feishu credentials and disallows unsigned tool calls.
+	InfraOnly bool `toml:"infra_only"`
 	// Confirm 是需要人工确认的工具标签选择器简写列表；按序排在显式 rule 之后。
 	// 与 Rule 至少配置一个；两者皆空即不拦任何工具。
 	Confirm []string `toml:"confirm"`
@@ -214,6 +216,21 @@ func (s Section) normalize() (Section, error) {
 		s.timeout = d
 	}
 
+	// 白名单要区分「变量未设置」（多半是名字拼错，启动失败）与「设置为空」（名单为空，全部拒绝），
+	// 所以用 LookupEnv，不复用把两者都当错误的 readEnv。
+	if name := strings.TrimSpace(s.AllowRequestersEnv); name != "" {
+		v, ok := os.LookupEnv(name)
+		if !ok {
+			return s, fmt.Errorf("confirm: allow_requesters_env 指向的环境变量 %s 未设置", name)
+		}
+		s.allowlist = parseAllowlist(v)
+	}
+	if s.InfraOnly {
+		if s.AppID != "" || s.AppIDEnv != "" || s.AppSecretEnv != "" || s.CardEncryptKeyEnv != "" || s.RecipientMetaKey != "" || len(s.Forward) > 0 {
+			return s, fmt.Errorf("confirm: infra_only 不能同时配置本地飞书发卡或回调")
+		}
+		return s, nil
+	}
 	var err error
 	switch appID := strings.TrimSpace(s.AppID); {
 	case appID != "" && s.AppIDEnv != "":
@@ -262,16 +279,6 @@ func (s Section) normalize() (Section, error) {
 			return s, fmt.Errorf("confirm: forward ns %q 的 mode %q 非法，须为 raw 或 plaintext", ns, r.Mode)
 		}
 		s.forwards[ns] = forwardTarget{upstream: r.Upstream, mode: mode}
-	}
-
-	// 白名单要区分「变量未设置」（多半是名字拼错，启动失败）与「设置为空」（名单为空，全部拒绝），
-	// 所以用 LookupEnv，不复用把两者都当错误的 readEnv。
-	if name := strings.TrimSpace(s.AllowRequestersEnv); name != "" {
-		v, ok := os.LookupEnv(name)
-		if !ok {
-			return s, fmt.Errorf("confirm: allow_requesters_env 指向的环境变量 %s 未设置", name)
-		}
-		s.allowlist = parseAllowlist(v)
 	}
 	return s, nil
 }

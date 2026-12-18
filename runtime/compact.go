@@ -200,7 +200,8 @@ type compactHelp struct {
 }
 
 func (e *compactEntry) allows(rule *tokenRule, m *compactMember) bool {
-	return rule != nil && !selector.MatchAny(rule.deny, e.labels) && rule.allows(m.labels)
+	// 受托请求只允许已签名的原始工具名，不允许汇聚入口在验签后改写。
+	return rule != nil && rule.delegator == nil && !selector.MatchAny(rule.deny, e.labels) && rule.allows(m.labels)
 }
 func (cat *compactCatalog) visible(rule *tokenRule, t *mcp.Tool) bool {
 	if rule == nil {

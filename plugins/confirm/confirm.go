@@ -98,13 +98,17 @@ func middleware(sec Section, c Confirmer, emitLog func(confirmEvent)) runtime.Mi
 				writeMeta(call, ev)
 				emitLog(ev)
 			}
+			delegation := runtime.DelegationFromContext(ctx)
+			if (sec.InfraOnly && delegation == nil) || (delegation != nil && !delegation.Matches(call)) {
+				return denyEvent(call, emit, newEvent(call), "delegation", "缺少有效的 A2A 委托"), nil
+			}
 			labels, summary, ferr := runtimeLabels(call)
 			var hit *compiledRule
 			if ferr == nil {
 				hit, _ = sec.matchRules(labels)
 			}
 			// 投影失败且 on_error=deny：不发卡，带失败原因直接拒绝。
-			if ferr != nil && sec.onError == ActionDeny {
+			if ferr != nil && (sec.onError == ActionDeny || delegation != nil) {
 				return denyEvent(call, emit, newEvent(call), "on_error", "判定失败: "+ferr.Error()), nil
 			}
 			// 规则命中 deny：不发卡，也不调 next。
@@ -114,12 +118,17 @@ func middleware(sec Section, c Confirmer, emitLog func(confirmEvent)) runtime.Mi
 				return denyEvent(call, emit, ev, "config:"+hit.origin, hit.reason), nil
 			}
 			// 既没命中、投影也成功才放行；投影失败且 on_error=confirm 继续走卡。
-			if hit == nil && ferr == nil {
+			if hit == nil && ferr == nil && (delegation == nil || !delegation.IsWrite()) {
+				if delegation != nil {
+					delegation.Permit()
+				}
 				return next(ctx, call)
 			}
 			ev := newEvent(call)
 			reason, title := "", ""
 			switch {
+			case hit == nil && delegation != nil:
+				ev.EnforcedBy = "delegation:write"
 			case ferr != nil:
 				ev.EnforcedBy = "on_error"
 				reason = "判定失败: " + ferr.Error()
@@ -146,7 +155,7 @@ func middleware(sec Section, c Confirmer, emitLog func(confirmEvent)) runtime.Mi
 				return runtime.DenyResult(call, Name, "需人工确认，但发起人不在确认白名单中"), nil
 			}
 			recipient := requester
-			if key := sec.RecipientMetaKey; key != "" {
+			if key := sec.RecipientMetaKey; delegation == nil && key != "" {
 				key = strings.ReplaceAll(key, "{identity_type}", sec.identityType)
 				recipient, _ = call.RequestMeta[key].(string)
 				if !call.TrustedMetaIdentity || strings.TrimSpace(recipient) == "" || recipient != strings.TrimSpace(recipient) {
@@ -169,7 +178,11 @@ func middleware(sec Section, c Confirmer, emitLog func(confirmEvent)) runtime.Mi
 				Summary:         summary,
 				Purpose:         ev.Purpose,
 			}
-			d, err := c.Confirm(ctx, op)
+			backend := c
+			if delegation != nil {
+				backend = delegatedConfirmer{call: call, timeout: sec.timeout}
+			}
+			d, err := backend.Confirm(ctx, op)
 			ev.Token, ev.Operator, ev.Decision, ev.DecidedAt = d.Token, d.Operator, d.Kind, d.DecidedAt
 			if ev.DecidedAt.IsZero() {
 				ev.DecidedAt = time.Now()
@@ -187,6 +200,9 @@ func middleware(sec Section, c Confirmer, emitLog func(confirmEvent)) runtime.Mi
 				}
 				emit(ev)
 				return runtime.DenyResult(call, Name, denyMsg), nil
+			}
+			if delegation != nil {
+				delegation.Permit()
 			}
 			res, nerr := next(ctx, call)
 			ev.Executed = true
@@ -213,16 +229,21 @@ func Install(r *runtime.Registry) error {
 	if err != nil {
 		return fmt.Errorf("[confirm] 配置无效: %w", err)
 	}
-	w := newWaiters()
-	fs := newFeishuClient(sec.appID, sec.appSecret)
-	idType := sec.identityType
-	confirmer := &feishuConfirmer{
-		w:            w,
-		identityType: idType,
-		timeout:      sec.timeout,
-		send: func(ctx context.Context, token string, op Operation) error {
-			return fs.SendConfirmCard(ctx, idType, op.Recipient, token, op, sec.ns)
-		},
+	var confirmer Confirmer
+	if !sec.InfraOnly {
+		w := newWaiters()
+		fs := newFeishuClient(sec.appID, sec.appSecret)
+		idType := sec.identityType
+		confirmer = &feishuConfirmer{
+			w:            w,
+			identityType: idType,
+			timeout:      sec.timeout,
+			send: func(ctx context.Context, token string, op Operation) error {
+				return fs.SendConfirmCard(ctx, idType, op.Recipient, token, op, sec.ns)
+			},
+		}
+		r.RoutePublic(routePattern, newCallbackHandler(w, sec.encryptKey, idType, sec.ns, sec.forwards))
+		runtime.RegisterOwnerRoutedRoute(routePattern, tokenExtractor(sec.encryptKey))
 	}
 	log := r.Logger()
 	emit := func(ev confirmEvent) {
@@ -233,8 +254,6 @@ func Install(r *runtime.Registry) error {
 		}
 		log.Log(context.Background(), slog.LevelInfo, "[mcp] confirm: "+string(b))
 	}
-	r.RoutePublic(routePattern, newCallbackHandler(w, sec.encryptKey, idType, sec.ns, sec.forwards))
-	runtime.RegisterOwnerRoutedRoute(routePattern, tokenExtractor(sec.encryptKey))
 	r.Use(middleware(sec, confirmer, emit))
 	// build 期才校验：Install 时宿主还没注册工具，此刻查 LookupTool 全是假阴性。
 	r.OnBuild(func() error {
@@ -257,7 +276,7 @@ func Install(r *runtime.Registry) error {
 	}
 	log.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
 		"[mcp] confirm: selectors=%d timeout=%s identity_type=%s%s allowlist=%s 身份为空将一律拒绝",
-		len(sec.selectors), sec.timeout, idType, projectorSuffix, allowlistLogValue(sec.allowlist)))
+		len(sec.selectors), sec.timeout, sec.identityType, projectorSuffix, allowlistLogValue(sec.allowlist)))
 	if sec.allowlist != nil && len(sec.allowlist) == 0 {
 		log.Log(context.Background(), slog.LevelWarn, "[mcp] confirm: 确认白名单为空，命中 confirm 的调用将全部拒绝")
 	}
