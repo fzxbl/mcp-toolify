@@ -517,12 +517,6 @@ func (r *Registry) loadBase() error {
 	}
 	r.az = az
 	r.fileRequired = fc.RequiredPlugins
-	for _, token := range fc.Tokens {
-		if token.A2A != nil {
-			r.fileRequired = append(r.fileRequired, "confirm")
-			break
-		}
-	}
 	return nil
 }
 

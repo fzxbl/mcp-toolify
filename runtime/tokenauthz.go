@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -33,8 +32,6 @@ type TokenConfig struct {
 	// TrustMetaIdentity 为 true 时，该 token 的调用人身份允许取自 tools/call 请求
 	// _meta 中 meta_identity_key 指定的键。默认 false；开启时必须配置 meta_identity_key。
 	TrustMetaIdentity bool `toml:"trust_meta_identity"`
-	// A2A binds this token to one trusted runtime and its permitted business scopes.
-	A2A *A2AConfig `toml:"a2a"`
 }
 
 // TokenAuthzConfig 是 token 准入与身份解析的配置（对应 TOML 里的 [[tokens]]、
@@ -69,22 +66,15 @@ type tokenRule struct {
 	deny     []selector.Selector
 	// trustMetaIdentity 表示该 token 允许从请求 _meta 取调用人身份。
 	trustMetaIdentity bool
-	delegator         *delegator
 }
 
 // allows 判定该规则是否允许带此 labels 的工具：
 // deny 优先（命中任一 deny 即拒），其后 allow 必须命中任一，都不命中即拒（deny-by-default）。
 func (r *tokenRule) allows(labels map[string]string) bool {
-	if selector.MatchAny(r.deny, labels) || !selector.MatchAny(r.allow, labels) {
+	if selector.MatchAny(r.deny, labels) {
 		return false
 	}
-	if r.delegator == nil {
-		return labels["a2a"] != "required"
-	}
-	// 工具清单和执行共用注册表的名字、读写属性，资源与参数在签名校验时再核对。
-	return slices.ContainsFunc(r.delegator.Scopes, func(s A2AScope) bool {
-		return s.Tool == labels["name"] && s.Effect == labels["capability"]
-	})
+	return selector.MatchAny(r.allow, labels)
 }
 
 // TokenAuthz 按 token 判定工具的可见性与可执行性：判据只有工具 labels
@@ -153,14 +143,6 @@ func NewTokenAuthz(cfg TokenAuthzConfig) (*TokenAuthz, error) {
 		if r.deny, err = parseSelectors(c.Deny); err != nil {
 			return nil, fmt.Errorf("tokens[%d] (name=%s) deny: %w", i, c.Name, err)
 		}
-		if c.A2A != nil {
-			if r.identity != "" || c.TrustMetaIdentity || cfg.TrustIdentityHeader {
-				return nil, fmt.Errorf("tokens[%d] a2a 不能同时信任固定身份、身份头或未签名元数据", i)
-			}
-			if r.delegator, err = newDelegator(*c.A2A, tk); err != nil {
-				return nil, fmt.Errorf("tokens[%d] %w", i, err)
-			}
-		}
 		az.byToken[tk] = r
 		az.byName[c.Name] = r
 		// 打印生效规则原文，便于上线自检；只打 name 与 selector，不打 token 值。
@@ -218,8 +200,6 @@ func parseFixedIdentity(raw string) (string, error) {
 // describeIdentitySource 给出某 token 的身份来源，用于启动日志自检。
 func describeIdentitySource(r *tokenRule, trustHeader bool) string {
 	switch {
-	case r.delegator != nil:
-		return "signed-a2a"
 	case r.identity != "":
 		return "fixed:" + r.identity
 	case trustHeader:
@@ -242,17 +222,15 @@ func (a *TokenAuthz) logIdentityMode() {
 			"务必确保这些头由可信网关重写，不能透传客户端原值", a.IdentityHeaders())
 		return
 	}
-	fixed, signed := 0, 0
+	fixed := 0
 	for _, r := range a.byName {
-		if r.delegator != nil {
-			signed++
-		}
 		if r.identity != "" {
 			fixed++
 		}
 	}
 	logf(context.Background(), slog.LevelInfo, "[mcp] identity mode: 不信任请求头（trust_identity_header 未开启），"+
-		"%d/%d 个 token 绑定了固定身份，%d 个使用签名委托。缺少可信来源的身份留空", fixed, len(a.byName), signed)
+		"%d/%d 个 token 绑定了固定身份；其余 token 的 Subject.ID 恒为空，"+
+		"依赖按人判定的插件需自行处理空身份", fixed, len(a.byName))
 }
 
 // metaTrustCount 返回开启 trust_meta_identity 的 token 数。
@@ -356,16 +334,6 @@ func (a *TokenAuthz) middleware(cat *compactCatalog) Middleware {
 			}
 			switch c.Method {
 			case "tools/call":
-				if rule != nil && rule.delegator != nil {
-					d := rule.delegator.authenticate(c)
-					if d == nil || !d.Matches(c) || (cat != nil && (cat.hidden[c.Tool] || cat.entries[c.Tool] != nil)) {
-						return DenyResult(c, "token_authz", "A2A 身份、操作或范围校验失败"), nil
-					}
-					ctx = WithSubject(ctx, c.Subject)
-					ctx = context.WithValue(ctx, delegationContext{}, d)
-				} else if _, present := c.RequestMeta[delegationKey]; present {
-					return DenyResult(c, "token_authz", "当前令牌不接受 A2A 委托"), nil
-				}
 				if cat != nil && (cat.hidden[c.Tool] || cat.entries[c.Tool] != nil) {
 					var rejection *Result
 					ctx, rejection = cat.resolve(ctx, rule, c)

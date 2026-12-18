@@ -4,32 +4,15 @@
 
 # confirm —— 人工确认插件（同步、fail-closed）
 
-对标签命中 `[confirm]` 选择器的 `tools/call` 和所有受托写入，在执行前**同步阻塞**，向发起人推送飞书交互卡片，
+对标签命中 `[confirm]` 选择器的 `tools/call`，在执行前**同步阻塞**，向发起人推送飞书交互卡片，
 发起人点「同意」后才放行；拒绝、超时或任何异常都不执行。放行与否只取决于卡片回调，模型
 传入的入参无法绕过。
 
 - 链上位置：安装顺序 `audit → confirm → spill`，confirm 在 spill 之前（更外层）。
   通用的 Registry、安装生命周期和插件顺序契约见[插件开发文档](../../docs/plugin-development.zh-CN.md)。
-- 仅处理 token-authz 放行的调用。`deny` 仍是硬拒绝，confirm 不会把它变成可确认。`tools/list` 不受影响。
+- 只拦已被 token-authz 放行、且命中本插件选择器的调用；`deny` 仍是硬拒绝，confirm 不会把它
+  变成可确认。`tools/list` 不受影响。
 - 被拒绝的调用带插件名 `confirm` 返回，会被最外层的 audit 记录。
-
-## 由入口 Agent 带外确认
-
-为每个 Runtime 单独发放 HTTP bearer 与独立随机签名密钥。使用 `[tokens.a2a]` 将 token 绑定到固定的 `issuer`、`agent_id`、`service`、`url` 和 `secret_env`。密钥至少 32 字节。`[[tokens.a2a.scopes]]` 逐项列出 `tool`、`skill_id`、`resource`、`effect` 和可选的顶层字符串参数 `bindings`。写工具必须登记 `capability=write`，只读工具登记 `capability=read`。执行前仍须用业务规则核对最终资源、操作和用户权限，尤其是动态工具。禁止让可执行任意子命令的入口沿用只读标签。
-
-受托 token 不信任身份头、固定用户或 `trust_meta_identity`。Runtime 在 `_meta["infra.example.com/confirm"].context` 下发送对本次工具、参数摘要、授权和发起人的签名。基座验证后才向白名单和审计提供用户身份。仅向已审核且可安全展示参数的工具授权。通用模板 `tool.arguments.v1` 展示完整 JSON，对超过 8192 字节的写入拒绝发卡。模型自述不参与决定。
-
-`[confirm]` 加 `infra_only = true` 可独立运行，不配置本地飞书密钥或回调。混合部署保留原飞书配置，受托请求仍经原入口确认。网络须使用 HTTPS 或服务网格双向 TLS。服务凭据为 `Bearer base64url(HMAC-SHA256(secret, "confirm-service-v1"))`，base64url 无填充。工具在当前调用中等待，确认后重新核对摘要及权限，并向原 Runtime 的 `POST /v1/confirmations/{confirmationId}/claim` 原子领取。拒绝、过期、领取失败或结果不明均停止，禁止另开操作号自动重写。
-
-### 异步业务审批
-
-工具处理器通过 `runtime.OperationID(ctx)` 获取本次已验证的操作号，非受托调用返回空串。先在业务端按操作号幂等建单，持久化操作号、申请人、单号及递增版本。建单后在 `structuredContent.a2aProgress` 返回如下对象。
-
-```json
-{"operationId":"<原操作号>","revision":1,"ticketId":"T-123","approval":"pending","execution":"pending"}
-```
-
-业务端有进展时向预配置的同一 Runtime `POST /v1/operations/{operationId}/progress`，正文为相同结构的对象，使用上述派生服务凭据。每次变更增加 `revision`，重试沿用原版本。`approval` 取 `pending/approved/rejected`，`execution` 取 `pending/succeeded/failed`。用户确认和业务审批分开记录，结果不明时先查单。业务团队负责执行业务变更并回报状态，插件不推断结果。
 
 ## 配置
 
