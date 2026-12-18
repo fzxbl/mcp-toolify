@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/BurntSushi/toml"
+	"github.com/fzxbl/mcp-toolify/confirmclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -557,7 +558,7 @@ func (r *Registry) checkConfigKeys() error {
 //
 // 链序（由外到内）：
 //
-//	HTTPTrace → HTTPHeaders → 认证(401) → owner 路由 → MCP handler
+//	HTTPTrace → HTTPHeaders → 认证(401) → 按令牌选择传输 → MCP handler
 //	                                                   └ token 准入 → 插件链 → 工具执行
 //
 // token 准入固定装在插件链之前：它是基座的访问控制，不能被插件顺序影响。
@@ -619,14 +620,26 @@ func (r *Registry) buildOnceBody() (http.Handler, error) {
 	r.srv.AddReceivingMiddleware(asMCPMiddleware(
 		append([]Middleware{r.az.middleware(r.compact)}, r.mws...)))
 
-	// Stateless：每个请求独立成会话，逐次重读 Authorization / 身份头，
-	// 从而支持「一个 agent 用同一条连接服务多人」的调用级身份透传。
-	h := mcp.NewStreamableHTTPHandler(
+	// Only delegated bearers use stateful SSE. Each has its own SDK session
+	// store. Keep legacy requests stateless, including owner routing.
+	legacy := withMCPOwnerRouting(mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return r.srv },
 		&mcp.StreamableHTTPOptions{Stateless: true},
-	)
-	// owner 路由在认证之内：转发前请求已通过认证，属主副本会再认证一次。
-	return httpTraceRoute(mcpRoute, HTTPHeaders(r.az.HTTPMiddleware(withMCPOwnerRouting(h)))), nil
+	))
+	managed := make(map[string]http.Handler)
+	for bearer, rule := range r.az.byToken {
+		if rule.delegator != nil {
+			managed[rule.name] = confirmclient.ManagedHTTP(r.srv, bearer)
+		}
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if h := managed[subjectOrEmpty(req.Context()).Token]; h != nil {
+			h.ServeHTTP(w, req)
+			return
+		}
+		legacy.ServeHTTP(w, req)
+	})
+	return httpTraceRoute(mcpRoute, HTTPHeaders(r.az.HTTPMiddleware(handler))), nil
 }
 
 // Handlers 返回可挂载到既有 HTTP server 的 MCP handler 与插件注册的路由。

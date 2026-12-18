@@ -72,7 +72,7 @@ Top-level keys include `identity_headers`, `trust_identity_header`, `required_pl
 * For each `[[tokens]]`, `token`, `name`, and `applicant` must be non-empty; `token` and `name` must be unique. Instead of `token`, an entry may set `token_env = "<ENV_VAR>"` to read the token value from that environment variable (set exactly one of the two; an unset or empty variable fails startup), so the file holds no secrets and can live in a ConfigMap or in version control. `allow` and `deny` are selector-string arrays, with OR semantics within each array.
 * `identity` is optional and accepts only `fixed:<non-empty id>`. Once bound, request identity headers are never read for that token, even when `trust_identity_header` is enabled; without a fixed identity and without trusted headers, `Subject.ID` is empty.
 
-Tokens are supplied as `Authorization: Bearer <token>`; a bare token is also accepted. An unconfigured or unrecognized token returns HTTP 401, and errors never echo the token. `TokenConfig.Name` becomes `Subject.Token`—a purpose name, not token ciphertext. `Applicant` is retained only for configuration traceability.
+Send `Authorization: Bearer <token>` on each request. Only standalone MCP calls also accept a bare token. An unconfigured or unrecognized token returns HTTP 401, and errors never echo the token. `TokenConfig.Name` becomes `Subject.Token`—a purpose name, not token ciphertext. `Applicant` is retained only for configuration traceability.
 
 ## Tool admission and selectors
 
@@ -120,6 +120,8 @@ With the current implementation, assembling `Handlers` and running build hooks a
 
 `RunStop` runs cleanup hooks and is idempotent; a panic in one cleanup hook does not prevent later hooks. The base also cleans up automatically when startup fails. A registry whose cleanup has run cannot be started, mounted, or assembled with `Handlers` again; retry by creating a new registry and reinstalling plugins. Duplicate `Route` patterns—including duplicates across `Route` and `RoutePublic`—also fail startup.
 
+Standalone tokens use stateless HTTP and owner routing. Tokens with `[tokens.a2a]` each have an isolated Go SDK session store. Each delegated request must use the bearer associated with its session. The current tool call and its `elicitation/create` responses must reach the same replica, so configure session affinity. Delegated calls bypass argument-based owner routing. See [delegated confirmation](../plugins/confirm/README.md#delegated-confirmation).
+
 ## HTTP routes and prefixes
 
 `Route(pattern, h)` registers a plugin route requiring token authentication; `RoutePublic(pattern, h)` explicitly registers an unauthenticated route, suitable for health checks. The patterns `Mount(prefix, mountFunc)` hands to the host are already prefixed actual paths; the host must mount them verbatim and must not rewrite or re-prefix them. Authenticated routes are not exposed until token authentication is ready.
@@ -128,7 +130,7 @@ The layout is fixed: the MCP endpoint lands on `prefix` itself (`/` for an empty
 
 ## Trace context
 
-Log ids are W3C trace-ids. Every request to the MCP endpoint and every plugin route passes through `HTTPTrace`, outermost in the chain (`HTTPTrace → HTTPHeaders → authentication → owner routing → MCP handler`), so even `401` responses and forwarded requests carry a trace-id. No configuration is needed and both deployment modes follow one rule:
+Log ids are W3C trace-ids. Every request to the MCP endpoint and every plugin route passes through `HTTPTrace`, outermost in the chain (`HTTPTrace → HTTPHeaders → authentication → transport selection → MCP handler`), so even `401` responses and forwarded requests carry a trace-id. No configuration is needed and both deployment modes follow one rule:
 
 | Request context on arrival | Behavior |
 |---|---|

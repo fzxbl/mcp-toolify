@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 
+	"github.com/fzxbl/mcp-toolify/confirmclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -36,6 +37,9 @@ func asMCPMiddleware(mws []Middleware) mcp.Middleware {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			// final 是唯一的执行终点，以 *Call 为唯一输入：调用下游之前把 c.Tool / c.Args
 			// 回写进合成的 CallToolParamsRaw，因此插件改写参数会真的生效。
+			if call, ok := callToolRequest(req); ok && call.Session != nil {
+				ctx = confirmclient.WithSession(ctx, call.Session)
+			}
 			final := terminus(next, method, req)
 			c := newCall(ctx, method, req)
 			res, err := Chain(all, final)(ctx, c)

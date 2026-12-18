@@ -1,18 +1,15 @@
 // Package confirmclient verifies one MCP delegation and obtains a single-use
-// decision from its configured runtime. It has no dependency on an MCP framework.
+// decision from its configured runtime after MCP elicitation.
 package confirmclient
 
 import (
 	"bytes"
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -218,16 +215,3 @@ func (d *Delegation) OperationID() string { return d.claims.OperationID }
 func (d *Delegation) Digest() string      { return d.claims.ArgsDigest }
 func (d *Delegation) Deadline() time.Time { return time.Unix(d.claims.Exp, 0) }
 func (d *Delegation) IsWrite() bool       { return d.claims.Effect == "write" }
-
-func (d *Delegation) serviceRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, method, d.issuer.URL+path, body)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("X-Confirm-Context", d.envelope)
-	req.Header.Set("Authorization", "Bearer "+d.issuer.signature("confirm-service-v1"))
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	return req, nil
-}

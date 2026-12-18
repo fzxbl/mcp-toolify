@@ -89,9 +89,11 @@ r := toolify.New(toolify.Config{ConfigPath: "mcp.toml", Logger: glogAdapter{g.Lo
 * `identity` 可选且只接受 `fixed:<非空 id>`。绑定后完全不读取请求身份头，即使
   `trust_identity_header` 开启；没有固定身份且不信任请求头时 `Subject.ID` 为空。
 
-token 通过 `Authorization: Bearer <token>` 传入，也兼容直接传裸 token。未配置或
+token 通过 `Authorization: Bearer <token>` 传入。普通调用兼容裸 token，受托 MCP 请求必须携带 Bearer。未配置或
 无法识别的 token 返回 HTTP 401，不在错误中回显 token。`TokenConfig.Name` 进入
 `Subject.Token`，这里是用途名而不是 token 密文；`Applicant` 仅用于配置留痕。
+
+普通令牌使用无状态 HTTP 和原有 owner 路由。配置了 `[tokens.a2a]` 的令牌使用独立的 Go SDK 会话存储，并在每个请求上验证 Bearer 和会话归属。受托调用通过 Streamable HTTP 在同一会话收发 `elicitation/create`，不按工具参数跨副本转发。部署多副本时请保留会话亲和性。授权流程见[受托确认](../plugins/confirm/README.zh-CN.md#由入口-agent-带外确认)。
 
 ## 工具准入和 selector
 
@@ -174,7 +176,7 @@ hook 按注册顺序最多执行一次；hook 返回 error 或 panic 会让启�
 ## Trace context
 
 日志 id 即 W3C trace-id。MCP 端点与每条插件路由都经过 `HTTPTrace`，它位于链路最外层
-（`HTTPTrace → HTTPHeaders → 认证 → owner 路由 → MCP handler`），所以 `401` 与转发的请求
+（`HTTPTrace → HTTPHeaders → 认证 → 按令牌选择传输 → MCP handler`），所以 `401` 与转发的请求
 同样带 trace-id。无需任何配置，两种部署模式共用一条规则：
 
 | 请求到达时的 ctx | 行为 |
