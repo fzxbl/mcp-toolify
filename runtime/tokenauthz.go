@@ -83,6 +83,9 @@ func (r *tokenRule) allows(labels map[string]string) bool {
 	}
 	// 工具清单和执行共用注册表的名字、读写属性，资源与参数在签名校验时再核对。
 	return slices.ContainsFunc(r.delegator.Scopes, func(s A2AScope) bool {
+		if s.Effect == "managed" {
+			return labels["name"] != "" && slices.Contains([]string{"read", "write", "exec"}, labels["capability"])
+		}
 		return s.Tool == labels["name"] && s.Effect == labels["capability"]
 	})
 }

@@ -118,7 +118,11 @@ func middleware(sec Section, c Confirmer, emitLog func(confirmEvent)) runtime.Mi
 				return denyEvent(call, emit, ev, "config:"+hit.origin, hit.reason), nil
 			}
 			// 既没命中、投影也成功才放行；投影失败且 on_error=confirm 继续走卡。
-			if hit == nil && ferr == nil && (delegation == nil || !delegation.IsWrite()) {
+			// Never release an unclassified managed write if the server's
+			// selector was accidentally omitted. Read decisions stay local.
+			requireApproval := delegation != nil && (delegation.IsWrite() ||
+				(delegation.IsManaged() && call.Labels["capability"] == "write"))
+			if hit == nil && ferr == nil && !requireApproval {
 				if delegation != nil {
 					delegation.Permit()
 				}

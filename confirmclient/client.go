@@ -72,6 +72,17 @@ func New(c Config, bearer string) (*Client, error) {
 		return nil, fmt.Errorf("a2a 缺少来源、服务、权限或独立密钥（至少 32 字节）")
 	}
 	for _, s := range c.Scopes {
+		// Explicitly opt an agent into this MCP's own token selectors and
+		// approval policy. Never widen a legacy tool-specific grant.
+		if s.Effect == "managed" {
+			if len(c.Scopes) != 1 || s.Tool != "*" || s.SkillID != "*" || s.Resource != "*" || s.Bindings == nil || len(s.Bindings) != 0 {
+				return nil, errors.New("managed scope requires one agent-wide scope with explicit empty bindings")
+			}
+			continue
+		}
+		if s.Tool == "*" || s.SkillID == "*" || s.Resource == "*" {
+			return nil, errors.New("wildcards require managed scope")
+		}
 		if s.Tool == "" || s.SkillID == "" || s.Resource == "" || (s.Effect != "read" && s.Effect != "write") {
 			return nil, fmt.Errorf("a2a.scopes 必须逐条指定工具、技能、资源和读写范围")
 		}
@@ -86,7 +97,7 @@ func New(c Config, bearer string) (*Client, error) {
 
 type Claims struct {
 	Iss, Aud, AgentID, EntryAgentID, RootTaskID, OperationID, IdentityID, TenantKey, SenderTenantKey, OpenID, UserID string
-	Tool, Service, Resource, SkillID, Effect, TaskID, ArgsDigest                                                     string
+	Tool, Service, Resource, SkillID, Effect, TaskID, ArgsDigest, Purpose                                            string
 	Exp                                                                                                              int64
 }
 
@@ -143,6 +154,9 @@ func (d *Client) verify(tool string, args []byte, meta map[string]any) *Delegati
 	if id, ok := meta["identity_id"]; ok && id != p.IdentityID {
 		return nil
 	}
+	if purpose, ok := meta["purpose"]; (ok && purpose != p.Purpose) || (!ok && p.Purpose != "") {
+		return nil
+	}
 	// Re-encode exactly the object that was validated, including if the wire JSON repeated a key.
 	if len(args) == 0 {
 		args = []byte("{}")
@@ -164,7 +178,10 @@ func (d *Client) verify(tool string, args []byte, meta map[string]any) *Delegati
 		return nil
 	}
 	for _, s := range d.Scopes {
-		if s.Tool != p.Tool || s.SkillID != p.SkillID || s.Resource != p.Resource || s.Effect != p.Effect {
+		if s.Effect != p.Effect || p.SkillID == "" || p.Resource == "" || p.Tool == "" {
+			continue
+		}
+		if s.Effect != "managed" && (s.Tool != p.Tool || s.SkillID != p.SkillID || s.Resource != p.Resource) {
 			continue
 		}
 		matched := true
@@ -206,7 +223,7 @@ func (d *Delegation) Tool() string              { return d.claims.Tool }
 func (d *Delegation) Binding(key string) string { return d.bindings[key] }
 func (d *Delegation) Arguments() []byte         { return append([]byte(nil), d.args...) }
 func (d *Delegation) Matches(tool, identity, effect string, args []byte) bool {
-	return d.claims.IdentityID == identity && d.claims.Tool == tool && d.claims.Effect == effect && bytes.Equal(d.args, args) && time.Now().Before(d.Deadline())
+	return d.claims.IdentityID == identity && d.claims.Tool == tool && (d.claims.Effect == effect || (d.IsManaged() && (effect == "read" || effect == "write" || effect == "exec"))) && bytes.Equal(d.args, args) && time.Now().Before(d.Deadline())
 }
 func argsDigest(args []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(args)) }
 
@@ -214,4 +231,5 @@ func (d *Delegation) Resource() string    { return d.claims.Resource }
 func (d *Delegation) OperationID() string { return d.claims.OperationID }
 func (d *Delegation) Digest() string      { return d.claims.ArgsDigest }
 func (d *Delegation) Deadline() time.Time { return time.Unix(d.claims.Exp, 0) }
+func (d *Delegation) IsManaged() bool     { return d.claims.Effect == "managed" }
 func (d *Delegation) IsWrite() bool       { return d.claims.Effect == "write" }
