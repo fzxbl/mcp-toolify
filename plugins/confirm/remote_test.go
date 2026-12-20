@@ -34,56 +34,15 @@ func TestDelegatedConfirm(t *testing.T) {
 	claims := fmt.Sprintf(`{"iss":"k8s","aud":"confirm","agentId":"uuid","entryAgentId":"root","rootTaskId":"r","operationId":"op","identityId":"alice","tenantKey":"tenant","openId":"ou_a","userId":"alice","tool":"scale","service":"ops","resource":"prod","skillId":"change","effect":"write","taskId":"task","argsDigest":"%s","exp":%d}`, digest, time.Now().Add(time.Minute).Unix())
 	payload := base64.RawURLEncoding.EncodeToString([]byte(claims))
 	envelope := payload + "." + sign(payload)
-	for _, test := range []struct {
-		scenario  string
-		wantClaim bool
-	}{
-		{"accepted", true}, {"lostclaim", true}, {"digest", true}, {"operation", true}, {"pending", true},
-		{"replayed", true}, {"expired", true}, {"redirect", true}, {"no-capability", false}, {"decline", false},
-		{"cancel", false}, {"false", false}, {"missing", false}, {"extra", false}, {"string", false},
-	} {
-		t.Run(test.scenario, func(t *testing.T) {
+	for _, scenario := range []string{"accepted", "no-capability", "decline", "cancel", "false", "missing", "extra", "string"} {
+		t.Run(scenario, func(t *testing.T) {
 			runtime.ResetToolsForTest()
 			t.Cleanup(runtime.ResetToolsForTest)
-			var claimed, executed atomic.Bool
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") != "Bearer "+sign("confirm-service-v1") || r.Header.Get("X-Confirm-Context") != envelope {
-					t.Error("invalid credentials")
-				}
-				if r.Method != http.MethodPost || r.RequestURI != "/v1/confirmations/op/claim" || claimed.Swap(true) {
-					t.Errorf("unexpected or repeated request %s %s", r.Method, r.RequestURI)
-				}
-				var body map[string]string
-				if json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 2 || body["operationId"] != "op" || body["digest"] != digest {
-					t.Error("missing claim binding")
-				}
-				rec := map[string]any{"confirmationId": "cid", "operationId": "op", "digest": digest, "state": "CONFIRMED", "effect": "EXECUTE", "expiresAt": time.Now().Add(time.Minute)}
-				switch test.scenario {
-				case "lostclaim":
-					http.Error(w, "ambiguous", 503)
-					return
-				case "redirect":
-					http.Redirect(w, r, "/elsewhere", 307)
-					return
-				case "replayed":
-					http.Error(w, "already claimed", 409)
-					return
-				case "expired":
-					rec["expiresAt"] = time.Unix(0, 0)
-				case "digest":
-					rec["digest"] = "other"
-				case "operation":
-					rec["operationId"] = "other"
-				case "pending":
-					rec["state"] = "PENDING"
-				}
-				_ = json.NewEncoder(w).Encode(rec)
-			}))
-			defer srv.Close()
+			var executed atomic.Bool
 			bearer := strings.Repeat("b", 32)
 			other := strings.Repeat("c", 32)
 			// Exercise a mixed deployment: independent stateful stores per A2A
-			// bearer, while a standalone bearer remains stateless.
+			// bearer, including ordinary clients.
 			cfg := filepath.Join(t.TempDir(), "mcp.toml")
 			token := func(name, value string) string {
 				return fmt.Sprintf(`
@@ -96,14 +55,13 @@ allow = [""]
 issuer = "k8s"
 agent_id = "uuid"
 service = "ops"
-url = %q
 secret_env = "MCP_A2A_SECRET"
 [[tokens.a2a.scopes]]
 tool = "scale"
 skill_id = "change"
 resource = "prod"
 effect = "write"
-`, value, name, srv.URL)
+`, value, name)
 			}
 			if err := os.WriteFile(cfg, []byte(token("first", bearer)+token("second", other)+`
 [[tokens]]
@@ -122,7 +80,7 @@ confirm = ["name=other"]
 			runtime.AddTool(reg.Server(), &mcp.Tool{Name: "scale"}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
 				Count int `json:"count"`
 			}) (*mcp.CallToolResult, any, error) {
-				if executed.Swap(true) || !claimed.Load() || in.Count != 2 || runtime.SubjectFromContext(ctx).ID != "alice" || runtime.OperationID(ctx) != "op" {
+				if executed.Swap(true) || in.Count != 2 || runtime.SubjectFromContext(ctx).ID != "alice" || runtime.OperationID(ctx) != "op" {
 					t.Error("unverified invocation")
 				}
 				return nil, "ok", nil
@@ -139,16 +97,16 @@ confirm = ["name=other"]
 			defer endpoint.Close()
 			opts := &mcp.ClientOptions{}
 			var asked atomic.Bool
-			if test.scenario != "no-capability" {
+			if scenario != "no-capability" {
 				opts.ElicitationHandler = func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 					schema := map[string]any{"type": "object", "properties": map[string]any{"approve": map[string]any{"type": "boolean"}}, "required": []any{"approve"}}
 					if asked.Swap(true) || req.Params.Mode != "form" || req.Params.Message == "" || !reflect.DeepEqual(schema, req.Params.RequestedSchema) {
 						t.Error("unexpected elicitation", req.Params)
 					}
 					result := &mcp.ElicitResult{Action: "accept", Content: map[string]any{"approve": true}}
-					switch test.scenario {
+					switch scenario {
 					case "decline", "cancel":
-						result = &mcp.ElicitResult{Action: test.scenario}
+						result = &mcp.ElicitResult{Action: scenario}
 					case "false":
 						result.Content["approve"] = false
 					case "string":
@@ -176,11 +134,11 @@ confirm = ["name=other"]
 			if session.ID() == "" {
 				t.Fatal("missing session")
 			}
-			if test.scenario == "accepted" {
+			if scenario == "accepted" {
 				legacy := connect("legacy")
 				defer legacy.Close()
-				if legacy.ID() != "" {
-					t.Fatal("legacy bearer now stateful")
+				if legacy.ID() == "" {
+					t.Fatal("ordinary bearer requires a session")
 				}
 				for _, value := range []string{"", other} {
 					req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint.URL, nil)
@@ -205,10 +163,76 @@ confirm = ["name=other"]
 			if err != nil {
 				t.Fatal(err)
 			}
-			approved := test.scenario == "accepted"
-			if executed.Load() != approved || res.IsError == approved || asked.Load() != (test.scenario != "no-capability") || claimed.Load() != test.wantClaim {
-				t.Fatalf("executed=%t claimed=%t asked=%t result=%+v", executed.Load(), claimed.Load(), asked.Load(), res)
+			approved := scenario == "accepted"
+			if executed.Load() != approved || res.IsError == approved || asked.Load() != (scenario != "no-capability") {
+				t.Fatalf("executed=%t asked=%t result=%+v", executed.Load(), asked.Load(), res)
 			}
 		})
+	}
+}
+
+func TestOrdinaryMCPConfirmation(t *testing.T) {
+	runtime.ResetToolsForTest()
+	t.Cleanup(runtime.ResetToolsForTest)
+	path := filepath.Join(t.TempDir(), "mcp.toml")
+	if err := os.WriteFile(path, []byte(`
+[[tokens]]
+name="human"
+token="test"
+applicant="test"
+identity="fixed:alice"
+allow=[""]
+[confirm]
+confirm=["capability=write"]
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reg := runtime.NewRegistry(runtime.Config{ConfigPath: path})
+	defer reg.RunStop(context.Background())
+	var executions atomic.Int32
+	runtime.AddTool(reg.Server(), &mcp.Tool{Name: "change"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		executions.Add(1)
+		return nil, "done", nil
+	}, "ops", map[string]string{"capability": "write"})
+	if err := Install(reg); err != nil {
+		t.Fatal(err)
+	}
+	h, routes, err := reg.Handlers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(routes) != 0 {
+		t.Fatal("unexpected approval routes", routes)
+	}
+	endpoint := httptest.NewServer(h)
+	defer endpoint.Close()
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	for _, decision := range []string{"unsupported", "decline", "accept"} {
+		opts := &mcp.ClientOptions{}
+		if decision != "unsupported" {
+			opts.ElicitationHandler = func(_ context.Context, r *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+				if r.Params.Mode != "form" || !strings.Contains(r.Params.Message, "change") {
+					t.Error("missing tool prompt")
+				}
+				if decision == "decline" {
+					return &mcp.ElicitResult{Action: "decline"}, nil
+				}
+				return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"approve": true}}, nil
+			}
+		}
+		client := mcp.NewClient(&mcp.Implementation{Name: "ordinary", Version: "1"}, opts)
+		sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint.URL, HTTPClient: &http.Client{Transport: bearerRT{"test"}}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sess.ID() == "" {
+			t.Fatal("stateful session required")
+		}
+		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "change", Arguments: map[string]any{}})
+		sess.Close()
+		if err != nil || res.IsError == (decision == "accept") || (executions.Load() == 1) != (decision == "accept") {
+			t.Fatalf("%s: %+v %v", decision, res, err)
+		}
 	}
 }

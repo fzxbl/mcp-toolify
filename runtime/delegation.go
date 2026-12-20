@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"sync/atomic"
+	"time"
 
 	"github.com/fzxbl/mcp-toolify/confirmclient"
 )
@@ -10,6 +11,14 @@ import (
 const delegationKey = confirmclient.MetaKey
 
 var ErrConfirmationDeclined = confirmclient.ErrDeclined
+
+// RequestApproval sends the form on the current tool call, bounded by its delegation.
+func RequestApproval(ctx context.Context, timeout time.Duration, message string) error {
+	if d := DelegationFromContext(ctx); d != nil {
+		return d.Confirm(ctx, timeout)
+	}
+	return confirmclient.RequestApproval(ctx, timeout, message)
+}
 
 type A2AConfig = confirmclient.Config
 type A2AScope = confirmclient.Scope

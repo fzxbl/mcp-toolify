@@ -1,5 +1,4 @@
-// Package confirmclient verifies one MCP delegation and obtains a single-use
-// decision from its configured runtime after MCP elicitation.
+// Package confirmclient verifies MCP delegations and requests approval on the calling session.
 package confirmclient
 
 import (
@@ -13,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,7 +22,7 @@ const MetaKey = "infra.example.com/confirm"
 type Config struct {
 	Issuer    string  `toml:"issuer" json:"issuer"`
 	AgentID   string  `toml:"agent_id" json:"agent_id"`
-	URL       string  `toml:"url" json:"url"`
+	URL       string  `toml:"url" json:"url,omitempty"` // Deprecated: accepted for existing configurations only.
 	SecretEnv string  `toml:"secret_env" json:"secret_env"`
 	Service   string  `toml:"service" json:"service"`
 	Scopes    []Scope `toml:"scopes" json:"scopes"`
@@ -38,7 +38,8 @@ type Scope struct {
 
 type Client struct {
 	Config
-	secret string
+	secret   string
+	consumed sync.Map
 }
 
 var errInvalid = errors.New("missing or invalid MCP delegation")
@@ -61,10 +62,10 @@ func FromEnv(bearer string) (*Client, error) {
 // New binds a managed endpoint to a service bearer and a separate signing key.
 func New(c Config, bearer string) (*Client, error) {
 	u, err := url.Parse(c.URL)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || (u.Scheme != "https" && u.Scheme != "http") {
+	if c.URL != "" && (err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || (u.Scheme != "https" && u.Scheme != "http")) {
 		return nil, fmt.Errorf("a2a.url 必须为固定的 http(s) origin")
 	}
-	d := &Client{c, os.Getenv(c.SecretEnv)}
+	d := &Client{Config: c, secret: os.Getenv(c.SecretEnv)}
 	if len(bearer) < 32 || strings.TrimSpace(bearer) != bearer || bearer == d.secret {
 		return nil, errors.New("A2A bearer must be independent and at least 32 bytes")
 	}
@@ -104,8 +105,7 @@ type Claims struct {
 // Delegation is request-scoped. Keep the envelope out of the plugin metadata, tool handler and audit logs.
 type Delegation struct {
 	claims   Claims
-	issuer   *Client
-	envelope string
+	consumed *sync.Map
 	args     []byte
 	bindings map[string]string
 }
@@ -116,8 +116,7 @@ func (d *Client) signature(data string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// Verify authenticates the original tools/call. Legacy endpoints must never
-// accept an envelope and send its decision to an unrelated application.
+// Verify authenticates the original tools/call. Ordinary endpoints reject delegated calls.
 func (d *Client) Verify(tool string, args []byte, meta map[string]any) (*Delegation, error) {
 	if d == nil {
 		if _, ok := meta[MetaKey]; ok {
@@ -200,7 +199,7 @@ func (d *Client) verify(tool string, args []byte, meta map[string]any) *Delegati
 		if !matched {
 			continue
 		}
-		return &Delegation{claims: p, issuer: d, envelope: token, args: normalized, bindings: s.Bindings}
+		return &Delegation{claims: p, consumed: &d.consumed, args: normalized, bindings: s.Bindings}
 	}
 	return nil
 }

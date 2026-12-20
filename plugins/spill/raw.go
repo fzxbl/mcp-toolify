@@ -186,7 +186,7 @@ func (s *store) openContent(id string) (*os.File, rawHeader, int64, os.FileInfo,
 // readRawHeader 读第一行的 JSON 头，返回头部与 payload 起始偏移。
 //
 // 用有界读：头部是本插件自己写的、正常几百字节，限制它是为了不让一个被篡改的
-// 文件把一次读拖成整份大文件的扫描（与 readOwner 同一理由）。
+// 文件把一次读拖成整份大文件的扫描。
 func readRawHeader(f *os.File) (rawHeader, int64, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return rawHeader{}, 0, err

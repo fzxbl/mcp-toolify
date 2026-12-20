@@ -93,7 +93,7 @@ token 通过 `Authorization: Bearer <token>` 传入。普通调用兼容裸 toke
 无法识别的 token 返回 HTTP 401，不在错误中回显 token。`TokenConfig.Name` 进入
 `Subject.Token`，这里是用途名而不是 token 密文；`Applicant` 仅用于配置留痕。
 
-普通令牌使用无状态 HTTP 和原有 owner 路由。配置了 `[tokens.a2a]` 的令牌使用独立的 Go SDK 会话存储，并在每个请求上验证 Bearer 和会话归属。受托调用通过 Streamable HTTP 在同一会话收发 `elicitation/create`，不按工具参数跨副本转发。部署多副本时请保留会话亲和性。授权流程见[受托确认](../plugins/confirm/README.zh-CN.md#由入口-agent-带外确认)。
+启用[确认插件](../plugins/confirm/README.zh-CN.md)后，普通令牌各有独立的 SDK 会话存储。无会话请求仍能发现工具和执行免确认查询。确认须在原 MCP 会话完成。受托调用始终需要会话与匹配的 Bearer。代理应保留 SSE 和 `Mcp-Session-Id`，并设置副本路由或会话亲和，使 `elicitation/create` 的答复回到发起副本。
 
 ## 工具准入和 selector
 

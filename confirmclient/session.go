@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -59,6 +60,9 @@ func elicit(ctx context.Context, params *mcp.ElicitParams) error {
 	result, err := s.Elicit(ctx, params)
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
 	}
 	// SDK errors can include raw response content. Never pass these to the model.
 	if err != nil || result == nil {

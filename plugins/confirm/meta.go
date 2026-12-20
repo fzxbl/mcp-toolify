@@ -13,8 +13,8 @@ const (
 	MetaRule       = "confirm.rule"        // 命中的规则表达式
 	MetaReason     = "confirm.reason"      // 命中原因
 	MetaTitle      = "confirm.title"       // 渲染后的卡片标题
-	MetaOperator   = "confirm.operator"    // 在卡片上操作的人
-	MetaToken      = "confirm.token"       // 确认 token，用于和飞书回调对账
+	MetaOperator   = "confirm.operator"    // MCP 确认的发起人
+	MetaToken      = "confirm.token"       // 受托操作 ID
 	MetaReplica    = "confirm.replica"     // 处理本次确认的副本
 )
 

@@ -120,7 +120,7 @@ With the current implementation, assembling `Handlers` and running build hooks a
 
 `RunStop` runs cleanup hooks and is idempotent; a panic in one cleanup hook does not prevent later hooks. The base also cleans up automatically when startup fails. A registry whose cleanup has run cannot be started, mounted, or assembled with `Handlers` again; retry by creating a new registry and reinstalling plugins. Duplicate `Route` patterns—including duplicates across `Route` and `RoutePublic`—also fail startup.
 
-Standalone tokens use stateless HTTP and owner routing. Tokens with `[tokens.a2a]` each have an isolated Go SDK session store. Each delegated request must use the bearer associated with its session. The current tool call and its `elicitation/create` responses must reach the same replica, so configure session affinity. Delegated calls bypass argument-based owner routing. See [delegated confirmation](../plugins/confirm/README.md#delegated-confirmation).
+Installing the [confirm plugin](../plugins/confirm/README.md) gives each ordinary token its own SDK session store. Sessionless discovery and reads still work, but calls requiring confirmation need a live session. Delegated tokens always require a session and its bearer. Preserve SSE and `Mcp-Session-Id` so each `elicitation/create` response reaches the issuing replica. Configure peer routing or session affinity.
 
 ## HTTP routes and prefixes
 

@@ -778,31 +778,6 @@ func writeSpillJSON(w *countingWriter, tool string, res *mcp.CallToolResult, own
 	return w.err
 }
 
-// readOwner 从文件头部读出属主。只用 json.Decoder 解到第一个字段就停，
-// 且限读 ownerHeaderLimit 字节 —— 一份几十兆的结果不该为了鉴权被整份读进内存。
-func readOwner(f *os.File) (fileOwner, error) {
-	dec := json.NewDecoder(io.LimitReader(f, ownerHeaderLimit))
-	tok, err := dec.Token()
-	if err != nil {
-		return fileOwner{}, fmt.Errorf("读 spill 文件头: %w", err)
-	}
-	if d, ok := tok.(json.Delim); !ok || d != '{' {
-		return fileOwner{}, fmt.Errorf("%s", "spill 文件不是 JSON 对象")
-	}
-	key, err := dec.Token()
-	if err != nil {
-		return fileOwner{}, fmt.Errorf("读 spill 文件首字段: %w", err)
-	}
-	if name, ok := key.(string); !ok || name != "owner" {
-		return fileOwner{}, fmt.Errorf("%s", "spill 文件首字段不是 owner")
-	}
-	var own fileOwner
-	if err := dec.Decode(&own); err != nil {
-		return fileOwner{}, fmt.Errorf("解析 spill 文件属主: %w", err)
-	}
-	return own, nil
-}
-
 // writeStructured 写 structuredContent：已是 JSON 原文（生成的工具给的是
 // json.RawMessage）就直接透写，避免再 marshal 一遍几十兆；其余类型走编码器。
 func writeStructured(w *countingWriter, v any) error {

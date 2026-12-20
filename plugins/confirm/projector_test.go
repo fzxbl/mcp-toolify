@@ -79,12 +79,7 @@ func newTestRegistry(t *testing.T, registrar runtime.Registrar) *runtime.Registr
 	path := newTestConfigPath(t, installBase+`
 [confirm]
 confirm = ["risk=high"]
-app_id = "cli_x"
-app_secret_env = "CF_SECRET"
-card_encrypt_key_env = "CF_KEY"
 `)
-	t.Setenv("CF_SECRET", "s")
-	t.Setenv("CF_KEY", "k")
 	r := runtime.New(runtime.Config{ConfigPath: path, Logger: &captureLogger{}}, registrar)
 	if err := Install(r); err != nil {
 		t.Fatalf("Install: %v", err)
@@ -217,12 +212,7 @@ func TestOnBuildLogsSummary(t *testing.T) {
 [confirm]
 confirm = ["risk=high"]
 on_error = "deny"
-app_id = "cli_x"
-app_secret_env = "CF_SECRET"
-card_encrypt_key_env = "CF_KEY"
 `)
-	t.Setenv("CF_SECRET", "s")
-	t.Setenv("CF_KEY", "k")
 	RegisterProjector("demo.read", func(json.RawMessage) Projection { return Projection{} })
 
 	r := runtime.New(runtime.Config{ConfigPath: path, Logger: rec}, withTools("demo.read"))

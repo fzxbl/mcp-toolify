@@ -1,6 +1,7 @@
 package confirm
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -45,9 +46,9 @@ func runMeta(t *testing.T, sec Section, f *fakeConfirmer, call *runtime.Call) co
 
 func TestMetaApproved(t *testing.T) {
 	call := hot("ou_req")
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved", Operator: "ou_req", Token: "tok1"}}
+	f := &fakeConfirmer{approve: true}
 	runMeta(t, mwSection(t), f, call)
-	if call.Meta[MetaDecision] != "approved" || call.Meta[MetaOperator] != "ou_req" || call.Meta[MetaToken] != "tok1" ||
+	if call.Meta[MetaDecision] != "approved" || call.Meta[MetaOperator] != "ou_req" || call.Meta[MetaToken] != nil ||
 		call.Meta[MetaRule] != "risk=high" || call.Meta[MetaEnforcedBy] != `config:selector "risk=high"` {
 		t.Fatalf("meta %v", call.Meta)
 	}
@@ -58,7 +59,7 @@ func TestMetaApproved(t *testing.T) {
 
 func TestMetaCardRejected(t *testing.T) {
 	call := hot("ou_req")
-	f := &fakeConfirmer{d: Decision{Approved: false, Kind: "rejected", Operator: "ou_req", Token: "tok2"}}
+	f := &fakeConfirmer{approve: false}
 	runMeta(t, mwSection(t), f, call)
 	if call.Meta[MetaDecision] != "rejected" || call.Meta[runtime.MetaDeniedBy] != Name {
 		t.Fatalf("meta %v", call.Meta)
@@ -67,7 +68,7 @@ func TestMetaCardRejected(t *testing.T) {
 
 func TestMetaTimeout(t *testing.T) {
 	call := hot("ou_req")
-	f := &fakeConfirmer{d: Decision{Approved: false, Kind: "timeout", Token: "tok3"}}
+	f := &fakeConfirmer{err: context.DeadlineExceeded}
 	runMeta(t, mwSection(t), f, call)
 	if call.Meta[MetaDecision] != "timeout" {
 		t.Fatalf("meta %v", call.Meta)

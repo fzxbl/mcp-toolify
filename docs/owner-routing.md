@@ -6,7 +6,7 @@
 
 ## 1. When to use it
 
-When a resource exists only on the replica that created it, a request after load balancing may land on the wrong replica. Examples include large results, interactive sessions, long-running task handles, and requests waiting for an out-of-band confirmation. Owner routing encodes the owning replica into the resource ID and forwards later tool calls or HTTP requests in one hop to that owner; it does not require shared storage.
+When a resource exists only on the replica that created it, a request after load balancing may land on the wrong replica. Examples include large results, interactive sessions, long-running task handles, and MCP sessions awaiting elicitation results. Owner routing encodes the owning replica into the resource ID and forwards later tool calls or HTTP requests in one hop to that owner; it does not require shared storage.
 
 ```go
 id := runtime.NewOwnedID()
@@ -46,7 +46,7 @@ This is the only registration entry for the path shape. The prefix is applied **
 
 When a pattern is registered but no plugin route matches it (for example `/spil/` instead of `/spill/`), `Mount` returns an error and fails startup: such a mistake is symptomless on a single replica and only shows up as a silent 404 during cross-replica forwarding.
 
-An extractor may take the ID from anywhere in the request: the path (recommended), a query parameter, a header, or even an encrypted body (confirm's receipt ID lives inside the card payload). If it reads the body, it must handle two things itself: **bounding** the read (body size is decided by the outside world, so a bare `io.ReadAll` is a free memory amplifier) and **restoring** it (`r.Body = io.NopCloser(bytes.NewReader(b))`). The base deliberately does not buffer the body for the path shape; without the restore the owner replica receives an empty request body, while a single-replica deployment behaves perfectly.
+An extractor may take the ID from anywhere in the request: the path (recommended), a query parameter, a header, or even an encrypted body. If it reads the body, it must handle two things itself: **bounding** the read (body size is decided by the outside world, so a bare `io.ReadAll` is a free memory amplifier) and **restoring** it (`r.Body = io.NopCloser(bytes.NewReader(b))`). The base deliberately does not buffer the body for the path shape; without the restore the owner replica receives an empty request body, while a single-replica deployment behaves perfectly.
 
 ## 3. Paths, URLs, and handlers
 

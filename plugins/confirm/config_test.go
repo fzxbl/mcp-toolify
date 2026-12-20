@@ -1,245 +1,30 @@
 package confirm
 
 import (
-	"github.com/BurntSushi/toml"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
 func validSection(t *testing.T) Section {
 	t.Helper()
-	t.Setenv("CF_SECRET", "s3cret")
-	t.Setenv("CF_KEY", "k3y")
-	return Section{
-		Confirm:           []string{"risk=high", "env in (prod)"},
-		AppID:             "cli_x",
-		AppSecretEnv:      "CF_SECRET",
-		CardEncryptKeyEnv: "CF_KEY",
-	}
+	return Section{Confirm: []string{"risk=high", "env in (prod)"}}
 }
 
-func TestConfigNormalizeOK(t *testing.T) {
-	got, err := validSection(t).normalize()
-	if err != nil {
-		t.Fatal(err)
+func TestConfigNormalize(t *testing.T) {
+	got := mustNormalize(t, validSection(t))
+	if got.timeout != 300*time.Second || len(got.rules) != 2 {
+		t.Fatal(got)
 	}
-	if got.identityType != "open_id" || got.timeout != 300*time.Second {
-		t.Fatalf("defaults: %q %v", got.identityType, got.timeout)
-	}
-	if got.appSecret != "s3cret" || got.encryptKey != "k3y" {
-		t.Fatalf("secrets: %q %q", got.appSecret, got.encryptKey)
-	}
-	if got.appID != "cli_x" {
-		t.Fatalf("appID: %q", got.appID)
-	}
-	if len(got.selectors) != 2 || len(got.selectorExprs) != 2 {
-		t.Fatalf("selectors: %d %d", len(got.selectors), len(got.selectorExprs))
-	}
-}
-
-func TestConfigAppIDFromEnv(t *testing.T) {
-	t.Setenv("CF_APPID", "cli_env")
-	s := validSection(t)
-	s.AppID = ""
-	s.AppIDEnv = "CF_APPID"
-	got, err := s.normalize()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.appID != "cli_env" {
-		t.Fatalf("appID from env: %q", got.appID)
-	}
-}
-
-func TestConfigNormalizeErrors(t *testing.T) {
-	cases := []struct {
-		name   string
-		mutate func(*Section)
-		want   string
-	}{
-		{"empty confirm", func(s *Section) { s.Confirm = nil }, "为空"},
-		{"blank selector", func(s *Section) { s.Confirm = []string{""} }, "空白"},
-		{"whitespace selector", func(s *Section) { s.Confirm = []string{"risk=high", "  "} }, "空白"},
-		{"bad selector", func(s *Section) { s.Confirm = []string{"risk=="} }, "selector"},
-		{"bad identity", func(s *Section) { s.IdentityType = "email" }, "identity_type"},
-		{"timeout zero", func(s *Section) { s.Timeout = "0" }, "timeout"},
-		{"timeout negative", func(s *Section) { s.Timeout = "-5s" }, "timeout"},
-		{"timeout garbage", func(s *Section) { s.Timeout = "abc" }, "timeout"},
-		{"secret env unset name", func(s *Section) { s.AppSecretEnv = "CF_NOPE_UNSET" }, "app_secret_env"},
-		{"secret env empty name", func(s *Section) { s.AppSecretEnv = "" }, "app_secret_env"},
-		{"key env unset name", func(s *Section) { s.CardEncryptKeyEnv = "CF_NOPE_UNSET" }, "card_encrypt_key_env"},
-		{"key env empty name", func(s *Section) { s.CardEncryptKeyEnv = "" }, "card_encrypt_key_env"},
-		{"app_id and app_id_env both set", func(s *Section) { s.AppIDEnv = "CF_APPID" }, "二选一"},
-		{"app_id and app_id_env both empty", func(s *Section) { s.AppID = ""; s.AppIDEnv = "" }, "至少配置一个"},
-		{"app_id_env unset name", func(s *Section) { s.AppID = ""; s.AppIDEnv = "CF_NOPE_UNSET" }, "app_id_env"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			s := validSection(t)
-			c.mutate(&s)
-			_, err := s.normalize()
-			if err == nil {
-				t.Fatal("want error")
-			}
-			if !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("error %q lacks %q", err, c.want)
-			}
-		})
-	}
-}
-
-func TestConfigEmptyEnvValue(t *testing.T) {
-	s := validSection(t)
-	t.Setenv("CF_SECRET", "")
-	if _, err := s.normalize(); err == nil {
-		t.Fatal("empty secret value must error")
-	}
-	s = validSection(t)
-	t.Setenv("CF_KEY", "")
-	if _, err := s.normalize(); err == nil {
-		t.Fatal("empty key value must error")
-	}
-}
-
-func TestConfigIdentityAndTimeout(t *testing.T) {
-	for _, id := range []string{"open_id", "user_id", "union_id"} {
-		s := validSection(t)
-		s.IdentityType = id
-		got, err := s.normalize()
-		if err != nil || got.identityType != id {
-			t.Fatalf("%s: %v %q", id, err, got.identityType)
+	for _, invalid := range []Section{
+		{Confirm: []string{" "}}, {Confirm: []string{"risk in"}},
+		{Confirm: []string{"write"}, Timeout: "-1s"}, {Confirm: []string{"write"}, Timeout: "oops"},
+	} {
+		if _, err := invalid.normalize(); err == nil {
+			t.Errorf("accepted %+v", invalid)
 		}
-	}
-	s := validSection(t)
-	s.Timeout = "90s"
-	got, err := s.normalize()
-	if err != nil || got.timeout != 90*time.Second {
-		t.Fatalf("timeout: %v %v", err, got.timeout)
-	}
-}
-
-func TestMatchConfirm(t *testing.T) {
-	s, err := validSection(t).normalize()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if expr, ok := matchConfirm(s, map[string]string{"risk": "high", "env": "prod"}); !ok || expr != "risk=high" {
-		t.Fatalf("first match: %q %v", expr, ok)
-	}
-	if expr, ok := matchConfirm(s, map[string]string{"env": "prod"}); !ok || expr != "env in (prod)" {
-		t.Fatalf("second match: %q %v", expr, ok)
-	}
-	if expr, ok := matchConfirm(s, map[string]string{"risk": "low"}); ok || expr != "" {
-		t.Fatalf("miss: %q %v", expr, ok)
-	}
-}
-
-func TestNormalize_NsAndForward_OK(t *testing.T) {
-	s := validSection(t)
-	s.Ns = "sre-mcp"
-	s.Forward = []ForwardRule{
-		{Ns: "vecli", Upstream: "http://127.0.0.1:8888/feishu/callback"},
-		{Ns: "other", Upstream: "https://other.example.com/cb"},
-	}
-	got, err := s.normalize()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.ns != "sre-mcp" {
-		t.Fatalf("ns = %q", got.ns)
-	}
-	if got.forwards["vecli"].upstream != "http://127.0.0.1:8888/feishu/callback" || got.forwards["vecli"].mode != "raw" || len(got.forwards) != 2 {
-		t.Fatalf("forwards = %v", got.forwards)
-	}
-}
-
-func TestNormalize_ForwardDupNs_Err(t *testing.T) {
-	s := validSection(t)
-	s.Ns = "a"
-	s.Forward = []ForwardRule{
-		{Ns: "b", Upstream: "http://h/x"},
-		{Ns: "b", Upstream: "http://h/y"},
-	}
-	if _, err := s.normalize(); err == nil || !strings.Contains(err.Error(), "重复") {
-		t.Fatalf("err = %v", err)
-	}
-}
-
-func TestNormalize_ForwardNsEqualsSelf_Err(t *testing.T) {
-	s := validSection(t)
-	s.Ns = "a"
-	s.Forward = []ForwardRule{{Ns: "a", Upstream: "http://h/x"}}
-	if _, err := s.normalize(); err == nil || !strings.Contains(err.Error(), "自身") {
-		t.Fatalf("err = %v", err)
-	}
-}
-
-func TestNormalize_ForwardEmptyNs_Err(t *testing.T) {
-	s := validSection(t)
-	s.Forward = []ForwardRule{{Ns: " ", Upstream: "http://h/x"}}
-	if _, err := s.normalize(); err == nil {
-		t.Fatal("want error")
-	}
-}
-
-func TestNormalize_ForwardBadUpstream_Err(t *testing.T) {
-	for _, up := range []string{"", "ftp://h/x", "http://", "/just/path", "://bad"} {
-		s := validSection(t)
-		s.Ns = "a"
-		s.Forward = []ForwardRule{{Ns: "b", Upstream: up}}
-		if _, err := s.normalize(); err == nil || !strings.Contains(err.Error(), "upstream") {
-			t.Fatalf("upstream %q: err = %v", up, err)
-		}
-	}
-}
-
-func TestNormalize_NsEmpty_LegacyOK(t *testing.T) {
-	got, err := validSection(t).normalize()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.ns != "" || len(got.forwards) != 0 {
-		t.Fatalf("ns=%q forwards=%v", got.ns, got.forwards)
-	}
-}
-
-func TestNormalize_ForwardDecodesFromTOML(t *testing.T) {
-	t.Setenv("CF_SECRET", "s3cret")
-	t.Setenv("CF_KEY", "k3y")
-	src := `[confirm]
-confirm = ["risk=high"]
-app_id = "cli_x"
-app_secret_env = "CF_SECRET"
-card_encrypt_key_env = "CF_KEY"
-ns = "self"
-
-[[confirm.forward]]
-ns = "vecli"
-upstream = "http://ve-cli.svc:8080/confirm/callback"
-
-[[confirm.forward]]
-ns = "dsh"
-upstream = "http://a.svc:3090/cb"
-mode = "plaintext"
-`
-	var cfg Config
-	md, err := toml.Decode(src, &cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, k := range md.Undecoded() {
-		t.Fatalf("undecoded key: %s", k)
-	}
-	sec, err := cfg.Confirm.normalize()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := sec.forwards["vecli"]; got.upstream != "http://ve-cli.svc:8080/confirm/callback" {
-		t.Fatalf("forwards=%v", sec.forwards)
-	}
-	if sec.forwards["dsh"].mode != "plaintext" {
-		t.Fatalf("forwards=%v", sec.forwards)
 	}
 }
 
@@ -342,13 +127,8 @@ func TestRuleTitleCompileFails(t *testing.T) {
 }
 
 func TestNormalize_RuleDecodesFromTOML(t *testing.T) {
-	t.Setenv("CF_SECRET", "s3cret")
-	t.Setenv("CF_KEY", "k3y")
 	src := `[confirm]
 on_error = "deny"
-app_id = "cli_x"
-app_secret_env = "CF_SECRET"
-card_encrypt_key_env = "CF_KEY"
 
 [[confirm.rule]]
 action = "deny"
@@ -458,14 +238,9 @@ func TestAllowlistParse(t *testing.T) {
 }
 
 func TestAllowlistDecodesFromTOML(t *testing.T) {
-	t.Setenv("CF_SECRET", "s3cret")
-	t.Setenv("CF_KEY", "k3y")
 	t.Setenv("CF_ALLOW", "ou_a")
 	src := `[confirm]
 confirm = ["risk=high"]
-app_id = "cli_x"
-app_secret_env = "CF_SECRET"
-card_encrypt_key_env = "CF_KEY"
 allow_requesters_env = "CF_ALLOW"
 `
 	var cfg Config
@@ -479,31 +254,5 @@ allow_requesters_env = "CF_ALLOW"
 	sec := mustNormalize(t, cfg.Confirm)
 	if !sec.requesterAllowed("ou_a") || sec.requesterAllowed("ou_b") {
 		t.Fatalf("allowlist=%v", sec.allowlist)
-	}
-}
-
-func TestNormalize_ForwardMode(t *testing.T) {
-	cases := []struct{ in, want string }{{"", "raw"}, {"raw", "raw"}, {" plaintext ", "plaintext"}}
-	for _, c := range cases {
-		s := validSection(t)
-		s.Ns = "sre-mcp"
-		s.Forward = []ForwardRule{{Ns: "dsh", Upstream: "http://a.svc:3090/feishu/card-callback", Mode: c.in}}
-		got, err := s.normalize()
-		if err != nil {
-			t.Fatalf("mode %q: %v", c.in, err)
-		}
-		if got.forwards["dsh"].mode != c.want || got.forwards["dsh"].upstream != "http://a.svc:3090/feishu/card-callback" {
-			t.Fatalf("mode %q: forwards=%+v", c.in, got.forwards)
-		}
-	}
-}
-
-func TestNormalize_ForwardBadMode_Err(t *testing.T) {
-	s := validSection(t)
-	s.Ns = "sre-mcp"
-	s.Forward = []ForwardRule{{Ns: "dsh", Upstream: "http://a.svc:3090/cb", Mode: "clear"}}
-	_, err := s.normalize()
-	if err == nil || !strings.Contains(err.Error(), "dsh") || !strings.Contains(err.Error(), "clear") {
-		t.Fatalf("err=%v", err)
 	}
 }

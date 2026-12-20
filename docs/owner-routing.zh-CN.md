@@ -7,7 +7,7 @@
 ## 1. 适用场景
 
 当资源只存在于创建它的副本时，负载均衡后的后续请求可能落到错误副本，例如：
-大结果、交互会话、长任务句柄和等待带外确认的请求。Owner routing 将资源 ID
+大结果、交互会话、长任务句柄和 MCP 确认会话。Owner routing 将资源 ID
 编码为属主副本，并把后续工具调用或 HTTP 请求单跳转发到属主；它不要求共享存储。
 
 ```go
@@ -60,8 +60,7 @@ runtime.RegisterOwnerRoutedRoute("/jobs/", func(r *http.Request) string {
 登记了 pattern 却没有对应插件路由（比如把 `/spill/` 写成 `/spil/`）时，`Mount` 直接
 返回 error 让启动失败：这类漏配在单副本下毫无症状，只在跨副本转发时静默 404。
 
-提取器可以从请求的任何位置取 id：路径（推荐）、query、header，甚至加密的 body
-（confirm 的回执 id 就在卡片载荷里）。读 body 的话有两件事必须自己兜住：**限长**
+提取器可以从请求的任何位置取 id：路径（推荐）、query、header，甚至加密的 body。读 body 的话有两件事必须自己兜住：**限长**
 （body 大小由外部决定，裸 `io.ReadAll` 是一个免费的内存放大器）与**复位**
 （`r.Body = io.NopCloser(bytes.NewReader(b))`）。基座在路径形态下刻意不缓冲 body，
 漏了复位，属主副本收到的就是空请求体，而本地单副本一切正常。

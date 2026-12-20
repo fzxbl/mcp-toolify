@@ -70,14 +70,7 @@ const ownerForwardedHeader = "X-Mcp-Owner-Forwarded"
 // owner 路由」（本副本按普通请求处理）——也用它表达「本地已经能回答」，spill 的下载端点
 // 就靠这个做本地优先。
 //
-// 允许读 body（confirm 的回执 id 就藏在加密载荷里），但读了必须自己兜住两件事：
-//
-//  1. 限长：body 大小由外部决定，裸 io.ReadAll 是一个免费的内存放大器；
-//  2. 复位：读完要把 r.Body 换回可再读的 reader
-//     （r.Body = io.NopCloser(bytes.NewReader(b))）。
-//
-// 基座在路径形态下刻意不缓冲 body（见 WithPathOwnerRouting），漏了复位，属主副本收到的
-// 就是空请求体，而本地单副本一切正常——这类差异只在多副本部署下暴露。
+// 需要读取请求体时须限长并复位，供后续转发或本地处理。
 type PathOwnerExtractor func(r *http.Request) string
 
 var (
@@ -92,13 +85,7 @@ var (
 // RegisterOwnerRoutedRoute 声明「插件自己的 pattern 下的请求，按提取器给出的 owned id
 // 路由到属主副本」。应在启动期调用（插件的 Install 里），早于开始处理请求。
 //
-// 匹配的是**实际请求路径**：pattern 在匹配时补上宿主给出的挂载前缀，挂在根上时补的是
-// 空串，于是「有前缀」与「挂在根上」是同一条代码路径——因此只需要这一个登记入口，
-// 不必再有一个「按裸绝对路径登记」的入口（它在有前缀的部署里永远匹配不上）。
-//
-// 存在的理由：有状态插件的回调入口不一定是 tools/call。带外人工确认走的是
-// IM → 推送服务 → HTTP 回调，而挂起的请求只存在于发起副本；没有这条路，回调被负载
-// 均衡打到别的副本就是一次静默的「确认丢失」，而单副本部署完全看不出来。
+// 匹配时才补挂载前缀，允许插件在宿主 Mount 之前注册下载路径。
 func RegisterOwnerRoutedRoute(pattern string, fn PathOwnerExtractor) {
 	if pattern == "" || fn == nil {
 		panic("runtime.RegisterOwnerRoutedRoute 需要非空 pattern 与非空提取器")
@@ -111,7 +98,7 @@ func RegisterOwnerRoutedRoute(pattern string, fn PathOwnerExtractor) {
 // OwnerRoutedPathRegisteredForTest 返回某**实际路径**前缀（含挂载前缀）是否
 // 已被某条登记覆盖。**仅测试使用**：给包外插件的用例一条断言「我的
 // RegisterOwnerRoutedRoute 真的调到了，且它换算出来的路径正是宿主挂载的那条」——
-// 漏调在单副本部署下完全看不出来，多副本上线才会变成「点了确认没反应 / 结果取不回来」。
+// 漏调在单副本部署下完全看不出来，多副本上线才会变成「结果取不回来」。
 func OwnerRoutedPathRegisteredForTest(path string) bool {
 	ownerRoutedPathMu.RLock()
 	defer ownerRoutedPathMu.RUnlock()
@@ -161,7 +148,7 @@ func ownerFromPath(r *http.Request) (string, bool) {
 }
 
 // ResetOwnerRoutedPathsForTest 清空路径路由声明表，**仅测试使用，禁止在运行期调用**：
-// 表是进程级的，运行期清空会让多副本部署静默退化成「回调丢失 / 结果取不回来」。
+// 表是进程级的，运行期清空会让多副本部署静默退化成「结果取不回来」。
 func ResetOwnerRoutedPathsForTest() {
 	ownerRoutedPathMu.Lock()
 	ownerRoutedPaths = map[string]PathOwnerExtractor{}
@@ -176,7 +163,7 @@ func ResetOwnerRoutedPathsForTest() {
 //
 // 它比 WithPathOwnerRouting 多管一种提取形态：
 //   - tools/call 参数（RegisterOwnerRouted）：要读 body 解析 JSON-RPC，只对 POST 成立；
-//   - HTTP 路径（RegisterOwnerRoutedRoute）：不读 body，因此 GET/DELETE 这类回调同样适用。
+//   - HTTP 路径（RegisterOwnerRoutedRoute）：不读 body，因此 GET/DELETE 这类请求同样适用。
 //
 // 路径形态在这里也要判：宿主常把 MCP handler 挂成通配（如 /mcp*），插件路由落在同一前缀
 // 之下时可能先经过它。
@@ -186,7 +173,7 @@ func withMCPOwnerRouting(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		// 路径路由先判：它不需要读 body，对 GET/DELETE 这类回调同样成立。
+		// 路径路由先判：它不需要读 body，对 GET/DELETE 这类请求同样成立。
 		if routedByPath(w, r) {
 			return
 		}
@@ -268,6 +255,9 @@ func ownerFromCall(body []byte) (string, bool) {
 	return OwnerOf(id)
 }
 
+// 副本间的请求含凭证，只直连已校验的内部地址。
+var peerTransport = &http.Transport{}
+
 // proxyToOwner 把请求单跳反代到属主副本。
 //
 // body 为 nil 表示「不重放 body」（路径路由的场景：body 没被读过，ReverseProxy 直接
@@ -281,7 +271,7 @@ func ownerFromCall(body []byte) (string, bool) {
 // 触发，回显属主等于把内网拓扑告诉调用方；而对调用方来说「属主不可达」与「资源不存在」
 // 本来就是同一件事（默认 ErrorHandler 会回 502 并暴露更多细节）。
 //
-// 每次转发都记一行：跨副本转发在本副本原本不留任何痕迹，「这个回调/下载到底去哪了」
+// 每次转发都记一行：跨副本转发在本副本原本不留任何痕迹，「这个请求到底去哪了」
 // 只能去属主侧翻日志。带上 logid，好和属主那边的同一条请求对起来。
 //
 // 转发是请求离开本副本的一跳：建 client span，并把 trace 上下文注入转发请求，属主副本据此
@@ -300,6 +290,7 @@ func proxyToOwner(w http.ResponseWriter, r *http.Request, owner string, body []b
 	r = r.WithContext(ctx)
 	target := &url.URL{Scheme: "http", Host: owner}
 	rp := &httputil.ReverseProxy{
+		Transport:     peerTransport,
 		FlushInterval: -1, // 立即冲刷，支持 text/event-stream
 		Director: func(req *http.Request) {
 			req.URL.Scheme = target.Scheme

@@ -3,52 +3,45 @@ package confirm
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/fzxbl/mcp-toolify/confirmclient"
 	"github.com/fzxbl/mcp-toolify/runtime"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type fakeConfirmer struct {
-	calls int
-	op    Operation
-	d     Decision
-	err   error
+	calls   int
+	message string
+	approve bool
+	err     error
 }
 
-func (f *fakeConfirmer) Confirm(ctx context.Context, op Operation) (Decision, error) {
+func (f *fakeConfirmer) Elicit(ctx context.Context, params *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 	f.calls++
-	f.op = op
-	return f.d, f.err
-}
-
-func mwSection(t *testing.T) Section {
-	t.Helper()
-	return validSectionNormalized(t)
-}
-
-func validSectionNormalized(t *testing.T) Section {
-	s, err := validSection(t).normalize()
-	if err != nil {
-		t.Fatal(err)
+	f.message = params.Message
+	if f.err != nil {
+		return nil, f.err
 	}
-	return s
+	return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"approve": f.approve}}, nil
 }
 
-func runMW(t *testing.T, c Confirmer, call *runtime.Call, nextErr error) (res *runtime.Result, err error, nextCalls int, evs []confirmEvent) {
+func mwSection(t *testing.T) Section { return mustNormalize(t, validSection(t)) }
+
+func runMW(t *testing.T, c *fakeConfirmer, call *runtime.Call, nextErr error) (res *runtime.Result, err error, nextCalls int, evs []confirmEvent) {
 	t.Helper()
 	return runMWWith(t, mwSection(t), c, call, nextErr)
 }
 
-func runMWWith(t *testing.T, sec Section, c Confirmer, call *runtime.Call, nextErr error) (res *runtime.Result, err error, nextCalls int, evs []confirmEvent) {
+func runMWWith(t *testing.T, sec Section, c *fakeConfirmer, call *runtime.Call, nextErr error) (res *runtime.Result, err error, nextCalls int, evs []confirmEvent) {
 	t.Helper()
-	mw := middleware(sec, c, func(e confirmEvent) { evs = append(evs, e) })
+	mw := middleware(sec, func(e confirmEvent) { evs = append(evs, e) })
 	h := mw(func(ctx context.Context, c *runtime.Call) (*runtime.Result, error) {
 		nextCalls++
 		return runtime.TextResult("ok"), nextErr
 	})
-	res, err = h(context.Background(), call)
+	res, err = h(confirmclient.WithSession(t.Context(), c), call)
 	return
 }
 
@@ -80,7 +73,7 @@ func TestMiddlewarePassThrough(t *testing.T) {
 }
 
 func TestMiddlewareNoIdentity(t *testing.T) {
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	res, err, n, evs := runMW(t, f, hot(""), nil)
 	if err != nil || n != 0 || f.calls != 0 {
 		t.Fatalf("err=%v next=%d confirm=%d", err, n, f.calls)
@@ -94,7 +87,7 @@ func TestMiddlewareNoIdentity(t *testing.T) {
 }
 
 func TestMiddlewareApproved(t *testing.T) {
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved", Operator: "ou_op", Token: "tok1"}}
+	f := &fakeConfirmer{approve: true}
 	call := hot("ou_req")
 	res, err, n, evs := runMW(t, f, call, nil)
 	if err != nil || n != 1 || res.Tool.IsError {
@@ -104,7 +97,7 @@ func TestMiddlewareApproved(t *testing.T) {
 		t.Fatalf("events %d", len(evs))
 	}
 	e := evs[0]
-	if e.Decision != "approved" || !e.Executed || e.ExecError != "" || e.Token != "tok1" || e.Operator != "ou_op" ||
+	if e.Decision != "approved" || !e.Executed || e.ExecError != "" || e.Token != "" || e.Operator != "ou_req" ||
 		e.Requester != "ou_req" || e.Tool != "x.del" || e.MatchedSelector == "" || e.Replica != runtime.SelfHostPort() || e.ParamDigest == "" {
 		t.Fatalf("event %+v", e)
 	}
@@ -117,8 +110,8 @@ func TestMiddlewareApproved(t *testing.T) {
 }
 
 func TestMiddlewareDenied(t *testing.T) {
-	for _, kind := range []string{"rejected", "timeout"} {
-		f := &fakeConfirmer{d: Decision{Kind: kind, Token: "t"}}
+	for kind, cause := range map[string]error{"rejected": confirmclient.ErrDeclined, "timeout": context.DeadlineExceeded} {
+		f := &fakeConfirmer{err: cause}
 		call := hot("ou_req")
 		res, err, n, evs := runMW(t, f, call, nil)
 		if err != nil || n != 0 || !res.Tool.IsError {
@@ -131,8 +124,8 @@ func TestMiddlewareDenied(t *testing.T) {
 			t.Fatalf("%s: events %+v", kind, evs)
 		}
 	}
-	// confirmer 报错（发卡失败）也必须拒绝
-	f := &fakeConfirmer{d: Decision{Kind: "rejected"}, err: errors.New("send fail")}
+	// confirmer 报错（MCP 请求失败）也必须拒绝
+	f := &fakeConfirmer{err: errors.New("send fail")}
 	_, _, n, evs := runMW(t, f, hot("ou_req"), nil)
 	if n != 0 || len(evs) != 1 || evs[0].Decision != "rejected" {
 		t.Fatalf("send fail: next=%d ev=%+v", n, evs)
@@ -153,30 +146,15 @@ func newInstallRegistry(t *testing.T, body string) *runtime.Registry {
 }
 
 func TestInstallOK(t *testing.T) {
-	t.Setenv("CF_SECRET", "s")
-	t.Setenv("CF_KEY", "k")
 	r := newInstallRegistry(t, `
 [confirm]
 confirm = ["risk=high"]
-app_id = "cli_x"
-app_secret_env = "CF_SECRET"
-card_encrypt_key_env = "CF_KEY"
 `)
 	if err := Install(r); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	// 未做 token 准入初始化时，需鉴权路由会被跳过；路由出现即说明它是 public。
-	h, ok := r.Routes()[runtime.RoutePath(routePattern)]
-	if !ok {
-		t.Fatalf("callback route missing: %v", r.Routes())
-	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, runtime.RoutePath(routePattern), nil))
-	if rec.Code == http.StatusUnauthorized {
-		t.Fatal("callback route must not require bearer")
-	}
-	if !runtime.OwnerRoutedPathRegisteredForTest(runtime.RoutePath(routePattern)) {
-		t.Fatal("owner-routed path not registered")
+	if len(r.Routes()) != 0 {
+		t.Fatal("confirm registered an HTTP route")
 	}
 	if len(r.Middlewares()) != 1 {
 		t.Fatalf("middlewares=%d", len(r.Middlewares()))
@@ -184,52 +162,24 @@ card_encrypt_key_env = "CF_KEY"
 }
 
 func TestInstallEmptySelectorFails(t *testing.T) {
-	t.Setenv("CF_SECRET", "s")
-	t.Setenv("CF_KEY", "k")
 	r := newInstallRegistry(t, `
 [confirm]
-app_id = "cli_x"
-app_secret_env = "CF_SECRET"
-card_encrypt_key_env = "CF_KEY"
 `)
 	if err := Install(r); err == nil {
 		t.Fatal("want error for empty selector")
 	}
 }
 
-// 客户端 _meta.purpose 进发卡的 Operation 与确认审计事件。
+// 客户端 _meta.purpose 进入确认提示的 Operation 与确认审计事件。
 func TestMiddlewareCarriesPurpose(t *testing.T) {
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved", Operator: "ou_req", Token: "tok1"}}
+	f := &fakeConfirmer{approve: true}
 	call := hot("ou_req")
 	call.RequestMeta = map[string]any{runtime.RequestMetaPurpose: " 清理测试命名空间 "}
 	_, _, _, evs := runMW(t, f, call, nil)
-	if f.op.Purpose != "清理测试命名空间" {
-		t.Fatalf("op.Purpose = %q", f.op.Purpose)
+	if !strings.Contains(f.message, "清理测试命名空间") {
+		t.Fatalf("op.Purpose = %q", f.message)
 	}
 	if len(evs) != 1 || evs[0].Purpose != "清理测试命名空间" {
 		t.Fatalf("events %+v", evs)
-	}
-}
-
-func TestSeparateRecipient(t *testing.T) {
-	for _, kind := range []string{"open_id", "user_id", "union_id"} {
-		sec := mwSection(t)
-		sec.identityType = kind
-		sec.RecipientMetaKey = "feishu_{identity_type}"
-		sec.allowlist = map[string]struct{}{"alice": {}}
-		f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
-		c := hot("alice")
-		c.RequestMeta = map[string]any{"feishu_" + kind: "recipient"}
-		runMWWith(t, sec, f, c, nil)
-		c.TrustedMetaIdentity = true
-		_, _, n, ev := runMWWith(t, sec, f, c, nil)
-		if n != 1 || f.calls != 1 || f.op.Requester != "alice" || f.op.Recipient != "recipient" || ev[0].Requester != "alice" {
-			t.Fatal(kind, f.op)
-		}
-		c.RequestMeta = nil
-		runMWWith(t, sec, f, c, nil)
-		if f.calls != 1 {
-			t.Fatal("missing recipient accepted")
-		}
 	}
 }

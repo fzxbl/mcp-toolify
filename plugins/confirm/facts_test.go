@@ -155,13 +155,13 @@ func TestProjectorPanicOnErrorConfirmStillCards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	res, err, next, evs := runMWWith(t, sec, f, hot("ou_req"), nil)
 	if err != nil || next != 1 || res.Tool.IsError {
 		t.Fatalf("err=%v next=%d", err, next)
 	}
-	if f.calls != 1 || !strings.HasPrefix(f.op.Reason, "判定失败: ") || f.op.Rule != "" {
-		t.Fatalf("confirm=%d op=%+v", f.calls, f.op)
+	if f.calls != 1 || !strings.Contains(f.message, "判定失败: ") {
+		t.Fatalf("confirm=%d op=%+v", f.calls, f.message)
 	}
 	if len(evs) != 1 || !strings.HasPrefix(evs[0].Reason, "判定失败: ") || evs[0].EnforcedBy != "on_error" {
 		t.Fatalf("events %+v", evs)
@@ -192,13 +192,13 @@ func TestProjectorNilMapOnErrorConfirmStillCards(t *testing.T) {
 	ResetProjectorsForTest()
 	t.Cleanup(ResetProjectorsForTest)
 	RegisterProjector("x.del", func(json.RawMessage) Projection { return Projection{} })
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	_, _, next, evs := runMWWith(t, mwSection(t), f, hot("ou_req"), nil)
 	if next != 1 || f.calls != 1 {
 		t.Fatalf("next=%d confirm=%d", next, f.calls)
 	}
-	if !strings.HasPrefix(f.op.Reason, "判定失败: ") || f.op.Rule != "" {
-		t.Fatalf("op %+v", f.op)
+	if !strings.Contains(f.message, "判定失败: ") {
+		t.Fatalf("op %+v", f.message)
 	}
 	if len(evs) != 1 || !strings.HasPrefix(evs[0].Reason, "判定失败: ") || evs[0].EnforcedBy != "on_error" {
 		t.Fatalf("events %+v", evs)
@@ -213,7 +213,7 @@ func TestDenyRuleWinsOverConfirmShorthand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	call := callWith("x.del", map[string]string{"capability": "write", "k8s.whitelisted": "false"})
 	res, _, next, evs := runMWWith(t, sec, f, call, nil)
 	if f.calls != 0 || next != 0 {
@@ -238,15 +238,15 @@ func TestConfirmRulePassesOperationAndEventFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	call := hot("ou_req")
 	call.Labels = map[string]string{"k8s.level": "write", "k8s.verb": "delete"}
 	_, _, next, evs := runMWWith(t, sec, f, call, nil)
 	if next != 1 || f.calls != 1 {
 		t.Fatalf("next=%d confirm=%d", next, f.calls)
 	}
-	if f.op.Rule != "k8s.level=write" || f.op.Reason != "写操作" || f.op.Title != "写 delete" {
-		t.Fatalf("op %+v", f.op)
+	if !strings.Contains(f.message, "写操作") || !strings.Contains(f.message, "写 delete") {
+		t.Fatalf("op %+v", f.message)
 	}
 	if len(evs) != 1 || evs[0].Rule != "k8s.level=write" || evs[0].Reason != "写操作" ||
 		evs[0].Title != "写 delete" || !strings.HasPrefix(evs[0].EnforcedBy, "config:") {
@@ -255,10 +255,10 @@ func TestConfirmRulePassesOperationAndEventFields(t *testing.T) {
 }
 
 func TestConfirmWithoutTitleFallsBackEmpty(t *testing.T) {
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	_, _, _, _ = runMW(t, f, hot("ou_req"), nil)
-	if f.op.Title != "" || f.op.Rule != "risk=high" || f.op.Reason == "" {
-		t.Fatalf("op %+v", f.op)
+	if !strings.Contains(f.message, "risk=high") {
+		t.Fatalf("op %+v", f.message)
 	}
 }
 
@@ -300,11 +300,11 @@ func TestConfirmRulePassesSummaryToOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	call := hot("ou_req")
 	call.Tool = "x.del"
 	_, _, next, _ := runMWWith(t, sec, f, call, nil)
-	if next != 1 || f.calls != 1 || f.op.Summary != "kubectl get pods" {
-		t.Fatalf("next=%d confirm=%d op=%+v", next, f.calls, f.op)
+	if next != 1 || f.calls != 1 || !strings.Contains(f.message, "kubectl get pods") {
+		t.Fatalf("next=%d confirm=%d op=%+v", next, f.calls, f.message)
 	}
 }

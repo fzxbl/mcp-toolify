@@ -195,7 +195,7 @@ func TestOwnerMatchRules(t *testing.T) {
 func TestDownloadRefusesSymlink(t *testing.T) {
 	f := newFixture(t, twoTokens, "", "TOP-SECRET-VIA-SYMLINK"+strings.Repeat("P", 20000))
 	// 软链的目标必须是一份**属主校验能通过**的真 spill 文件（这里就用本 token 刚落盘
-	// 的那份，挪到落盘目录之外）：若目标是随便一个文本文件，readOwner 会先失败并 404，
+	// 的那份，挪到落盘目录之外）：若目标是随便一个文本文件，readRawHeader 会先失败并 404，
 	// 于是即便去掉 O_NOFOLLOW 用例也照样绿——那种写法验不到这条防线。
 	id := f.callBig(t, "t-a", nil)
 	real := filepath.Join(f.dir, id+fileExt)

@@ -80,8 +80,7 @@ denial; allowed and unmatched calls write nothing.
 
 Both can be installed together and work independently:
 
-- confirm's `allow_requesters_env` only applies to calls that would get a confirmation card, and
-  requires the Feishu configuration.
+- confirm's `allow_requesters_env` restricts who can request approval via MCP.
 - whitelist selects tools with its own selectors, does not depend on confirm, and allows or denies by
   the list on every match.
 

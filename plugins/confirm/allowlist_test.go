@@ -55,7 +55,7 @@ func assertAllowlistDenied(t *testing.T, res *runtime.Result, err error, next in
 
 func TestAllowlistOutsiderDenied(t *testing.T) {
 	sec := allowSection(t, "ou_boss", nil)
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	res, err, next, evs := runMWWith(t, sec, f, hot("ou_req"), nil)
 	assertAllowlistDenied(t, res, err, next, f, evs)
 	ev := evs[0]
@@ -66,14 +66,14 @@ func TestAllowlistOutsiderDenied(t *testing.T) {
 
 func TestAllowlistEmptyDeniesEveryone(t *testing.T) {
 	sec := allowSection(t, "", nil)
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	res, err, next, evs := runMWWith(t, sec, f, hot("ou_boss"), nil)
 	assertAllowlistDenied(t, res, err, next, f, evs)
 }
 
 func TestAllowlistMemberApproved(t *testing.T) {
 	sec := allowSection(t, "ou_req", nil)
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	res, err, next, evs := runMWWith(t, sec, f, hot("ou_req"), nil)
 	if err != nil || next != 1 || f.calls != 1 || res.Tool.IsError {
 		t.Fatalf("err=%v next=%d confirm=%d", err, next, f.calls)
@@ -85,7 +85,7 @@ func TestAllowlistMemberApproved(t *testing.T) {
 
 func TestAllowlistMemberStillNeedsApproval(t *testing.T) {
 	sec := allowSection(t, "ou_req", nil)
-	f := &fakeConfirmer{d: Decision{Approved: false, Kind: "rejected"}}
+	f := &fakeConfirmer{approve: false}
 	res, err, next, evs := runMWWith(t, sec, f, hot("ou_req"), nil)
 	if err != nil || next != 0 || f.calls != 1 || !res.Tool.IsError {
 		t.Fatalf("err=%v next=%d confirm=%d", err, next, f.calls)
@@ -97,7 +97,7 @@ func TestAllowlistMemberStillNeedsApproval(t *testing.T) {
 
 func TestAllowlistNoIdentityKeepsOldMessage(t *testing.T) {
 	sec := allowSection(t, "ou_boss", nil)
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	res, err, next, evs := runMWWith(t, sec, f, hot(""), nil)
 	if err != nil || next != 0 || f.calls != 0 {
 		t.Fatalf("err=%v next=%d confirm=%d", err, next, f.calls)
@@ -117,7 +117,7 @@ func TestAllowlistAppliesToOnErrorConfirm(t *testing.T) {
 	sec := allowSection(t, "ou_boss", func(s *Section) {
 		s.Rule = []Rule{{Action: ActionConfirm, When: "x", Reason: "占位"}}
 	})
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	res, err, next, evs := runMWWith(t, sec, f, hot("ou_req"), nil)
 	assertAllowlistDenied(t, res, err, next, f, evs)
 	if !strings.HasPrefix(evs[0].Reason, "判定失败: ") {
@@ -130,13 +130,13 @@ func TestAllowlistIgnoredOnPassAndDeny(t *testing.T) {
 		s.Rule = []Rule{{Action: ActionDeny, When: "op=drop", Reason: "禁止 drop"}}
 	})
 
-	f := &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f := &fakeConfirmer{approve: true}
 	_, err, next, evs := runMWWith(t, sec, f, withSubject(callWith("x.get", map[string]string{"risk": "low"}), "ou_req"), nil)
 	if err != nil || next != 1 || f.calls != 0 || len(evs) != 0 {
 		t.Fatalf("pass: err=%v next=%d confirm=%d ev=%d", err, next, f.calls, len(evs))
 	}
 
-	f = &fakeConfirmer{d: Decision{Approved: true, Kind: "approved"}}
+	f = &fakeConfirmer{approve: true}
 	res, err, next, evs := runMWWith(t, sec, f, withSubject(callWith("x.drop", map[string]string{"op": "drop"}), "ou_boss"), nil)
 	if err != nil || next != 0 || f.calls != 0 || !res.Tool.IsError {
 		t.Fatalf("deny: err=%v next=%d confirm=%d", err, next, f.calls)
@@ -160,15 +160,10 @@ func TestAllowlistLogValue(t *testing.T) {
 
 func installWithLog(t *testing.T, extra string) *captureLogger {
 	t.Helper()
-	t.Setenv("CF_SECRET", "s")
-	t.Setenv("CF_KEY", "k")
 	rec := &captureLogger{}
 	path := newTestConfigPath(t, installBase+`
 [confirm]
 confirm = ["risk=high"]
-app_id = "cli_x"
-app_secret_env = "CF_SECRET"
-card_encrypt_key_env = "CF_KEY"
 `+extra)
 	r := runtime.New(runtime.Config{ConfigPath: path, Logger: rec}, nil)
 	if err := Install(r); err != nil {

@@ -137,12 +137,12 @@ deny = ["!risk", "!capability", "dangerous=true"]
 # EN: a second channel for operators. `identity = "fixed:<id>"` pins Subject.ID and
 #     beats every request header — any plugin that judges per person (quota counts
 #     per person; an approval plugin asks "the same person") needs a non-empty
-#     identity. Note a plugin's own HTTP route (e.g. an approval callback) is only
+#     identity. Note a plugin's own HTTP route is only
 #     token-AUTHENTICATED by the base; tool selectors do not apply to it, so it
 #     needs no entry in this allow list.
 # 中: 第二条是运维通道。`identity = "fixed:<id>"` 固定 Subject.ID 且优先于任何请求头——
 #     任何按人判定的插件（quota 按人计数、二次确认要求「同一个人」）都需要非空身份。
-#     注意插件自注册的 HTTP 路由（比如确认回调）只由基座做 token **认证**，
+#     注意插件自注册的 HTTP 路由只由基座做 token **认证**，
 #     工具 selector 对它不起作用，因此不需要在这个 allow 列表里为它开项。
 [[tokens]]
 token = "replace-with-another-random-secret"

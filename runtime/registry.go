@@ -1,13 +1,18 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"runtime/debug"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/fzxbl/mcp-toolify/confirmclient"
@@ -93,7 +98,7 @@ func NewRegistry(cfg Config) *Registry {
 		srv: mcp.NewServer(&mcp.Implementation{
 			Name:    id.Name,
 			Version: id.Version,
-		}, nil),
+		}, &mcp.ServerOptions{GetSessionID: NewOwnedID}),
 		routes:       map[string]http.Handler{},
 		publicRoutes: map[string]http.Handler{},
 		claimedKeys:  map[string]bool{},
@@ -620,26 +625,60 @@ func (r *Registry) buildOnceBody() (http.Handler, error) {
 	r.srv.AddReceivingMiddleware(asMCPMiddleware(
 		append([]Middleware{r.az.middleware(r.compact)}, r.mws...)))
 
-	// Only delegated bearers use stateful SSE. Each has its own SDK session
-	// store. Keep legacy requests stateless, including owner routing.
-	legacy := withMCPOwnerRouting(mcp.NewStreamableHTTPHandler(
-		func(*http.Request) *mcp.Server { return r.srv },
-		&mcp.StreamableHTTPOptions{Stateless: true},
-	))
-	managed := make(map[string]http.Handler)
+	// An elicitation response must reach the SDK session that issued the question.
+	getServer := func(*http.Request) *mcp.Server { return r.srv }
+	stateless := mcp.NewStreamableHTTPHandler(getServer, &mcp.StreamableHTTPOptions{Stateless: true})
+	sessions := make(map[string]http.Handler)
 	for bearer, rule := range r.az.byToken {
 		if rule.delegator != nil {
-			managed[rule.name] = confirmclient.ManagedHTTP(r.srv, bearer)
+			sessions[rule.name] = confirmclient.ManagedHTTP(r.srv, bearer)
+		} else if slices.Contains(r.names, "confirm") {
+			sessions[rule.name] = mcp.NewStreamableHTTPHandler(getServer, &mcp.StreamableHTTPOptions{SessionTimeout: 5 * time.Minute})
 		}
 	}
-	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if h := managed[subjectOrEmpty(req.Context()).Token]; h != nil {
-			h.ServeHTTP(w, req)
+	handler := withMCPOwnerRouting(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		name := subjectOrEmpty(req.Context()).Token
+		h := sessions[name]
+		if h == nil || (r.az.ruleOf(name).delegator == nil && !usesSession(req)) {
+			stateless.ServeHTTP(w, req)
 			return
 		}
-		legacy.ServeHTTP(w, req)
-	})
+		if owner, ok := OwnerOf(req.Header.Get("Mcp-Session-Id")); ok && owner != SelfHostPort() && PeerAllowed(owner) {
+			if req.Header.Get(ownerForwardedHeader) != "" {
+				// Only standalone resource reads can fall back to a sessionless call.
+				if r.az.ruleOf(name).delegator != nil {
+					http.NotFound(w, req)
+					return
+				}
+				stateless.ServeHTTP(w, req)
+			} else {
+				proxyToOwner(w, req, owner, nil)
+			}
+			return
+		}
+		h.ServeHTTP(w, req)
+	}))
 	return httpTraceRoute(mcpRoute, HTTPHeaders(r.az.HTTPMiddleware(handler))), nil
+}
+
+// Keep standalone, sessionless tool discovery and reads working. A stateless
+// connection cannot answer an approval and therefore always fails closed.
+func usesSession(req *http.Request) bool {
+	if req.Header.Get("Mcp-Session-Id") != "" || req.Method != http.MethodPost {
+		return true
+	}
+	var rpc struct{ Method string }
+	body, err := io.ReadAll(io.LimitReader(req.Body, 1<<20))
+	if err != nil {
+		return true
+	}
+	req.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(body), req.Body), req.Body}
+	// Let the stateful SDK handle discovery and negotiate a protocol that
+	// supports server-initiated elicitation, including its initialize fallback.
+	return json.Unmarshal(body, &rpc) != nil || rpc.Method != "tools/call" && rpc.Method != "tools/list"
 }
 
 // Handlers 返回可挂载到既有 HTTP server 的 MCP handler 与插件注册的路由。
