@@ -30,7 +30,7 @@ func run(t *testing.T, sec Section, c *runtime.Call) (*runtime.Result, error, in
 		n++
 		return &runtime.Result{Tool: &mcp.CallToolResult{}}, nil
 	}
-	res, err := middleware(sec)(next)(context.Background(), c)
+	res, err := middleware(sec, nil)(next)(context.Background(), c)
 	return res, err, n
 }
 
@@ -136,4 +136,27 @@ func TestMiddlewareEmptyListDeniesAll(t *testing.T) {
 	c := hotCall("ou_a")
 	res, err, n := run(t, testSection(t, ""), c)
 	assertDenied(t, c, res, err, n, ReasonNotInList, CauseNotInList, "risk=high")
+}
+
+func TestGrantMatchesIdentityAndTool(t *testing.T) {
+	sec := testSection(t, "full")
+	grant := func(id, tool string) bool { return id == "alice" && tool == "x.del" }
+	for _, tc := range []struct {
+		id, tool string
+		allowed  bool
+	}{
+		{"alice", "x.del", true}, {"alice", "x.other", false}, {"bob", "x.del", false}, {"full", "x.other", true}, {"", "x.del", false},
+	} {
+		c := hotCall(tc.id)
+		c.Tool = tc.tool
+		called := false
+		h := middleware(sec, grant)(func(context.Context, *runtime.Call) (*runtime.Result, error) {
+			called = true
+			return runtime.TextResult("ok"), nil
+		})
+		_, err := h(t.Context(), c)
+		if err != nil || called != tc.allowed {
+			t.Errorf("%+v: err=%v called=%t", tc, err, called)
+		}
+	}
 }

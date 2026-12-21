@@ -40,3 +40,5 @@ title = '{{index . "name"}}'
 ## 审计
 
 插件记录决定、摘要哈希、执行结果和副本。外层 audit 可读取 `confirm.decision`、`confirm.enforced_by`、`confirm.rule`、`confirm.reason`、`confirm.title`、`confirm.operator` 和 `confirm.replica`。受托操作的 `confirm.token` 为操作 ID。未命中且无需确认的调用跳过这些字段。
+
+用 `InstallWithGrant(r, func(id, tool string) bool { ... })` 为具体身份和解析后的工具名单独授权。whitelist 和 confirm 应使用同一个并发安全的回调。即使全局名单为空，单独授权仍有效。调用仍须通过 token 鉴权、身份检查、拒绝规则及所需的本人确认。

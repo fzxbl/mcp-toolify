@@ -91,3 +91,5 @@ Both can be installed together and work independently:
   identity are always denied.
 - **Changing the list needs a restart**: the list is read once at startup. Env vars injected from a
   ConfigMap do not update while the Pod runs; roll the Pods after editing the ConfigMap.
+
+Use `InstallWithGrant(r, func(id, tool string) bool { ... })` to supplement the global identity list for a resolved tool name. Use the same callback for whitelist and confirm. It never replaces token checks, a required identity, deny rules or approval. An empty global list still permits explicit grants. Keep the callback safe for concurrent calls.

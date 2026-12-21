@@ -81,3 +81,5 @@ audit 插件记进 `Event.DeniedBy` / `Event.DenyReason`。另外以下键写进
   `Subject.ID` 才有值。没有身份的受控调用一律拒绝。
 - **改名单需重启**：名单在启动时读一次。ConfigMap 注入的环境变量在 Pod 运行期间不会更新，
   修改 ConfigMap 后需滚动重启。
+
+用 `InstallWithGrant(r, func(id, tool string) bool { ... })` 为具体身份和解析后的工具名单独授权。whitelist 和 confirm 应使用同一个并发安全的回调。即使全局名单为空，单独授权仍有效。调用仍须通过 token 鉴权、身份检查、拒绝规则及所需的本人确认。

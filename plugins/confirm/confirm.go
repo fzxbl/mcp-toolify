@@ -72,7 +72,7 @@ func denyEvent(call *runtime.Call, emit func(confirmEvent), ev confirmEvent, by,
 	return runtime.DenyResult(call, Name, reason)
 }
 
-func middleware(sec Section, emitLog func(confirmEvent)) runtime.Middleware {
+func middleware(sec Section, grant func(id, tool string) bool, emitLog func(confirmEvent)) runtime.Middleware {
 	return func(next runtime.Handler) runtime.Handler {
 		return func(ctx context.Context, call *runtime.Call) (*runtime.Result, error) {
 			if call.Method != "tools/call" {
@@ -134,7 +134,7 @@ func middleware(sec Section, emitLog func(confirmEvent)) runtime.Middleware {
 			}
 			// 白名单：需确认的调用（confirm 命中或 on_error=confirm），发起人不在名单内直接拒绝、不请求确认。
 			// 不走 denyEvent：要保留命中规则的 reason，只把判据来源标成 allowlist。
-			if !sec.requesterAllowed(requester) {
+			if !sec.requesterAllowed(requester) && (grant == nil || !grant(requester, call.Tool)) {
 				ev.Decision = "denied"
 				ev.EnforcedBy = "allowlist"
 				ev.DecidedAt = time.Now()
@@ -180,6 +180,11 @@ func middleware(sec Section, emitLog func(confirmEvent)) runtime.Middleware {
 
 // Install 安装确认插件。
 func Install(r *runtime.Registry) error {
+	return InstallWithGrant(r, nil)
+}
+
+// InstallWithGrant supplements only the identity allowlist for an exact tool call.
+func InstallWithGrant(r *runtime.Registry, grant func(id, tool string) bool) error {
 	r.Named(Name)
 	var cfg Config
 	if err := r.Config(&cfg); err != nil {
@@ -198,7 +203,7 @@ func Install(r *runtime.Registry) error {
 		}
 		log.Log(context.Background(), slog.LevelInfo, "[mcp] confirm: "+string(b))
 	}
-	r.Use(middleware(sec, emit))
+	r.Use(middleware(sec, grant, emit))
 	// build 期才校验：Install 时宿主还没注册工具，此刻查 LookupTool 全是假阴性。
 	r.OnBuild(func() error {
 		for _, name := range projectorNames() {
@@ -217,7 +222,7 @@ func Install(r *runtime.Registry) error {
 	log.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
 		"[mcp] confirm: MCP elicitation timeout=%s projectors=%d allowlist=%s 身份为空将一律拒绝", sec.timeout, len(projectorNames()), allowlistLogValue(sec.allowlist)))
 	if sec.allowlist != nil && len(sec.allowlist) == 0 {
-		log.Log(context.Background(), slog.LevelWarn, "[mcp] confirm: 确认白名单为空，命中 confirm 的调用将全部拒绝")
+		log.Log(context.Background(), slog.LevelWarn, "[mcp] confirm: 确认白名单为空，只有单独授权的发起人可以确认")
 	}
 	return nil
 }

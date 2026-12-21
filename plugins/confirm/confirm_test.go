@@ -36,7 +36,7 @@ func runMW(t *testing.T, c *fakeConfirmer, call *runtime.Call, nextErr error) (r
 
 func runMWWith(t *testing.T, sec Section, c *fakeConfirmer, call *runtime.Call, nextErr error) (res *runtime.Result, err error, nextCalls int, evs []confirmEvent) {
 	t.Helper()
-	mw := middleware(sec, func(e confirmEvent) { evs = append(evs, e) })
+	mw := middleware(sec, nil, func(e confirmEvent) { evs = append(evs, e) })
 	h := mw(func(ctx context.Context, c *runtime.Call) (*runtime.Result, error) {
 		nextCalls++
 		return runtime.TextResult("ok"), nextErr
@@ -181,5 +181,28 @@ func TestMiddlewareCarriesPurpose(t *testing.T) {
 	}
 	if len(evs) != 1 || evs[0].Purpose != "清理测试命名空间" {
 		t.Fatalf("events %+v", evs)
+	}
+}
+
+func TestGrantedRequesterStillNeedsApproval(t *testing.T) {
+	sec := allowSection(t, "", nil)
+	grant := func(id, tool string) bool { return id == "alice" && tool == "x.del" }
+	for _, tc := range []struct {
+		id                  string
+		approve             bool
+		prompts, executions int
+	}{
+		{"alice", true, 1, 1}, {"alice", false, 1, 0}, {"bob", true, 0, 0}, {"", true, 0, 0},
+	} {
+		f := &fakeConfirmer{approve: tc.approve}
+		n := 0
+		h := middleware(sec, grant, func(confirmEvent) {})(func(context.Context, *runtime.Call) (*runtime.Result, error) {
+			n++
+			return runtime.TextResult("ok"), nil
+		})
+		_, err := h(confirmclient.WithSession(t.Context(), f), hot(tc.id))
+		if err != nil || f.calls != tc.prompts || n != tc.executions {
+			t.Errorf("%+v: err=%v prompts=%d executions=%d", tc, err, f.calls, n)
+		}
 	}
 }
