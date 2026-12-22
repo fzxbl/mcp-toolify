@@ -101,6 +101,14 @@ func middleware(sec Section, grant func(id, tool string) bool, emitLog func(conf
 				ev.MatchedSelector, ev.Rule, ev.Title = hit.raw, hit.raw, hit.renderTitle(labels)
 				return denyEvent(call, emit, ev, "config:"+hit.origin, hit.reason), nil
 			}
+			// The tool always asks for a fresh decision itself, even under
+			// a global grant or a catch-all confirmation rule.
+			if call.Tool == runtime.AuthorizationTool {
+				if delegation != nil || ferr != nil || call.Labels["plugin"] != Name {
+					return denyEvent(call, emit, newEvent(call), "authorization", "仅支持直接请求授权"), nil
+				}
+				return next(ctx, call)
+			}
 			// 既没命中、投影也成功才放行；投影失败且 on_error=confirm 继续请求确认。
 			// Never release an unclassified managed write if the server's
 			// selector was accidentally omitted. Read decisions stay local.
@@ -144,7 +152,14 @@ func middleware(sec Section, grant func(id, tool string) bool, emitLog func(conf
 			if delegation != nil {
 				ev.Token = delegation.OperationID()
 			}
-			err := runtime.RequestApproval(ctx, sec.timeout, ev.prompt(call.Args, summary))
+			var err error
+			// The compact entry comes from token admission, never request metadata.
+			entry, _ := call.Meta["compact.entry"].(string)
+			if delegation == nil && ferr == nil && sec.authorizations.Allows(ctx, call.Subject.Token, requester, call.Tool, entry) {
+				ev.EnforcedBy = "authorization"
+			} else {
+				err = runtime.RequestApproval(ctx, sec.timeout, ev.prompt(call.Args, summary))
+			}
 			if err == nil && delegation != nil && !delegation.Matches(call) {
 				err = errors.New("A2A 授权失效或执行参数已变更")
 			}
@@ -202,6 +217,11 @@ func InstallWithGrant(r *runtime.Registry, grant func(id, tool string) bool) err
 			return
 		}
 		log.Log(context.Background(), slog.LevelInfo, "[mcp] confirm: "+string(b))
+	}
+	if !sec.InfraOnly {
+		if err := sec.registerAuthorization(r); err != nil {
+			return fmt.Errorf("confirm 授权存储: %w", err)
+		}
 	}
 	r.Use(middleware(sec, grant, emit))
 	// build 期才校验：Install 时宿主还没注册工具，此刻查 LookupTool 全是假阴性。

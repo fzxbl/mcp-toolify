@@ -7,6 +7,7 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/fzxbl/mcp-toolify/runtime"
 	"github.com/fzxbl/mcp-toolify/selector"
 )
 
@@ -43,11 +44,14 @@ type Section struct {
 	// AllowRequestersEnv 是存放发起人白名单的环境变量名，值为逗号分隔的 ID（业务 Subject.ID，独立于收卡类型）。
 	// 省略即不启用；配了但变量未设置则启动失败；变量为空表示名单为空，需确认的调用全部拒绝。
 	AllowRequestersEnv string `toml:"allow_requesters_env"`
+	// AuthorizationDir 为多副本共享的私有授权目录。未配置共享目录或 Redis 时仅使用本实例内存。
+	AuthorizationDir string `toml:"authorization_dir"`
 
 	// 以下由 normalize 填充。
-	rules   []compiledRule
-	onError Action
-	timeout time.Duration
+	authorizations *runtime.Authorizations
+	rules          []compiledRule
+	onError        Action
+	timeout        time.Duration
 	// allowlist 为 nil 表示白名单未启用；非 nil（可能为空）表示启用，只有集合内的发起人能请求确认。
 	allowlist map[string]struct{}
 }

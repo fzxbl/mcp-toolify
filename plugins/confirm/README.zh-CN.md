@@ -6,7 +6,7 @@
 
 ## 配置
 
-按 `audit → whitelist → confirm → spill` 的顺序安装需要的插件。令牌准入先于插件。确认只拦截工具调用，工具列表保持不变。
+按 `audit → whitelist → confirm → spill` 的顺序安装需要的插件。令牌准入先于插件。普通模式下插件自带 `request_authorization` 工具。
 
 ```toml
 [confirm]
@@ -29,7 +29,23 @@ title = '{{index . "name"}}'
 
 显式规则优先于简写，按声明顺序取首个匹配项。空 `when` 匹配所有工具。规则的 `reason` 必填，`title` 可以使用 Go 文本模板。投影失败时默认请求确认，设置 `on_error="deny"` 可直接拒绝。受托调用投影失败一律拒绝。
 
-发起人必须有可信身份。可选的 `allow_requesters_env` 指向逗号分隔的业务 ID 列表。指定的环境变量缺失时启动失败，值为空时拒绝所有需要确认的调用。名单内用户仍须逐次确认。普通请求会展示投影摘要或脱敏参数，模型提供的 `_meta.purpose` 仅供参考。
+发起人必须有可信身份。可选的 `allow_requesters_env` 指向逗号分隔的业务 ID 列表。指定的环境变量缺失时启动失败，值为空时拒绝所有需要确认的调用。普通请求会展示投影摘要或脱敏参数，模型提供的 `_meta.purpose` 仅供参考。
+
+## 限时免确认
+
+用户明确要求自主执行时，模型可立即调用 `request_authorization`，一次提交多个工具原名和各自的用途。
+
+```json
+{"scope":"tools","tools":[{"name":"scale","purpose":"调整副本数"},{"name":"notify","purpose":"通知负责人"}]}
+```
+
+`{"scope":"global"}` 覆盖本服务当前及将来的全部工具。`{"scope":"revoke"}` 撤销授权。每次变更均独立询问本人。用户通过 MCP 单选表单选择 1 天、7 天或 1 个月，月末按北京时间取下月最后一天。新授权替换原范围，使用不会续期。拒绝、超时或无效选择保持原状。
+
+范围按令牌配置名和可信发起人 ID 隔离，覆盖不同会话、参数和写操作。授权汇聚入口会覆盖它的全部成员。仅跳过命中规则的人工确认，审计标记为 `confirm.enforced_by=authorization`。准入、白名单和禁止规则仍逐次检查。投影失败与受托调用不复用授权。`infra_only` 模式不注册此工具。
+
+默认授权只在当前进程内有效。多副本或需要重启保留时，在 `[confirm]` 下配置 `authorization_dir`，指向此服务各副本共享且支持原子重命名的专用目录。提前创建目录，同一运行用户读写，建议权限 `0700`。读取失败时恢复逐次确认。授权文件只含范围和起止时间，过期即失效，重新授权时覆盖，撤销时删除。
+
+也可以为各副本设置 `MCP_AUTHORIZATION_REDIS_ADDR` 和服务独占的 `MCP_AUTHORIZATION_REDIS_PREFIX`，通过 `MCP_AUTHORIZATION_REDIS_USERNAME` 和 `MCP_AUTHORIZATION_REDIS_PASSWORD` 认证。只使用可信且限制键访问权限的 Redis。Redis 与 `authorization_dir` 互斥。授权键设置固定有效期，读取失败时恢复逐次确认，写入失败时报错。
 
 ## 客户端和受托调用
 

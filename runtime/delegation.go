@@ -10,6 +10,10 @@ import (
 
 const delegationKey = confirmclient.MetaKey
 
+const AuthorizationTool = confirmclient.AuthorizationTool
+
+type Authorizations = confirmclient.Authorizations
+
 var ErrConfirmationDeclined = confirmclient.ErrDeclined
 
 // RequestApproval sends the form on the current tool call, bounded by its delegation.
