@@ -387,6 +387,11 @@ func (a *TokenAuthz) middleware(cat *compactCatalog) Middleware {
 						ruleName(rule), c.Tool, reason)
 					return DenyResult(c, "token_authz", reason), nil
 				}
+				// Standalone documentation tools may link only to operations
+				// discoverable under the original token on this server.
+				if cat != nil && rule != nil && rule.delegator == nil {
+					ctx = context.WithValue(ctx, compactViewKey{}, compactView{cat, rule})
+				}
 				return next(ctx, c)
 			case "tools/list":
 				res, err := next(ctx, c)

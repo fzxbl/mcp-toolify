@@ -216,6 +216,7 @@ exclude = ["capability=exec"]
 
 [[compact.groups]]
 package = "inventory"
+relaxed_search = true
 match = "risk in (none,high)"
 exclude = ["name=inventory__docs"]
 description = "查询和管理库存。空参列服务，query 搜索，operation 查看参数和执行入口。"
@@ -253,7 +254,9 @@ labels = { capability = "write", risk = "high" }
 - 自动分组在成员数达到 8 或输入 Schema 的 JSON 总字节数达到 8192 时生效，且必须减少入口数量。单独设置一个正阈值时只判断该项，两者均为 0 时使用默认值。阈值在注册过滤后、Token 准入前计算。
 - 默认路由分别匹配 `capability=read,risk=none` 和 `capability=write,risk=high`。自定义 `[[compact.routes]]` 替换默认值，`[[compact.groups.routes]]` 只覆盖所在组。路由名使用完整工具名或 `{group}` 模板。组的 help 可指定完整帮助入口名，路由描述可引用 `{help}`。未匹配路由时自动组保留独立工具并告警，显式组启动失败。多组或多路由冲突、重复 operation、重复入口也会报错。
 - operation 优先使用 `operation` 标签，否则去掉工具名的 `包名__` 前缀。可选 `service=alarm_rules` 会把 `alarm_rules_list` 转成 `alarm_rules.list`。不猜测下划线的层次。服务名取 service、带点操作的首段或包名。可在 `mcp:labels` 加 `keywords=节点 GPU 机器` 提高命中率。
-- help 空参列授权范围内的服务。service 和 query 可组合，匹配操作名、描述、关键词和参数名，支持用空格分词。按返回的 next_offset 续页，每页默认 10 条，limit 可指定 1 到 100。detail 默认为 summary，auto 在唯一匹配或唯一精确操作名命中时附带 Schema。传 operation 可直接查看完整参数。参数错误返回 INVALID_PARAMS，可修正后重试。
+- help 空参返回服务计数和可见操作总数 `total`。用 `{"list_all":true,"limit":50}` 跨服务分页，或组合 `service`、`query` 搜索。每页默认 10 条，`limit` 最大 100。将 `next_offset` 作为下一次的 `offset`。列表的 `total` 在权限和条件过滤后计算。
+- 在显式分组中设置 `relaxed_search = true` 后，查询上限为 256 个字符。优先匹配操作名、描述、keywords 和参数名。未命中时用可见操作的文本切分中文，按命中词和字段排序。带点的方法名只走严格检索。查看 `match_mode`（strict、relaxed 或 none）、`hint` 和放宽结果中的 `matched_terms`。默认返回摘要，`detail="auto"` 只为唯一严格结果补 Schema。用 `operation` 查完整参数和执行入口。
+- 成员的 `search_alias` 标签支持空格分隔的精确别名，例如 `items.list client.items.list`。查询可以带调用括号，参数不会传入执行入口。别名只用于发现。首条结果的 `search_hint` 可补充说明，`related_tools` 标签可指定空格分隔的同服务端独立工具名，结果只包含当前令牌可见的工具。独立文档工具可用 `runtime.LookupCompactOperation(ctx, "inventory__help", id)` 将规范 ID 或别名映射到当前请求可见的操作、入口和风险。
 - Token allow 必须匹配原成员。入口的 deny 也生效。成员禁止直调，插件仍按原名、标签、参数执行，Call.Meta 增加 compact.entry 和 compact.operation。审计记录聚合准入拒绝，省略被拒参数。SDK 最终执行原有强类型 Handler。服务组装完成后不要修改底层 SDK 注册表。
 
 ## 文档索引

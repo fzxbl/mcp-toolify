@@ -28,13 +28,17 @@ type compactMember struct {
 	route                       *compactEntry
 	decode                      func(json.RawMessage) error
 	service, searchName, search string
+	keywords                    string
+	related                     []ToolInfo
 }
 type compactEntry struct {
-	labels      map[string]string
-	members     []*compactMember
-	help        bool
-	pageSize    int
-	byOperation map[string]*compactMember
+	labels        map[string]string
+	members       []*compactMember
+	help          bool
+	pageSize      int
+	byOperation   map[string]*compactMember
+	byAlias       map[string]*compactMember
+	relaxedSearch bool
 }
 type compactCatalog struct {
 	capturing bool
@@ -109,6 +113,25 @@ func (r *Registry) registerCompact(registrar Registrar, cfg *CompactPolicy) {
 			return
 		}
 	}
+	// Cross-reference only standalone tools from this same registrar.
+	standalone := map[string]ToolInfo{}
+	for _, t := range tools {
+		if !cat.hidden[t.info.Name] {
+			standalone[t.info.Name] = t.info
+		}
+	}
+	for _, e := range cat.entries {
+		if !e.help {
+			continue
+		}
+		for _, m := range e.members {
+			for _, name := range strings.Fields(m.labels["related_tools"]) {
+				if info, ok := standalone[name]; ok {
+					m.related = append(m.related, info)
+				}
+			}
+		}
+	}
 	logf(context.Background(), slog.LevelInfo, "[mcp] compact: mode=%s members=%d entries=%d", cfg.Mode, len(cat.hidden), len(cat.entries))
 	r.compact = cat
 }
@@ -119,7 +142,10 @@ func (cat *compactCatalog) add(s *mcp.Server, plan *compactPlan, names map[strin
 	for i := range entries {
 		entries[i] = &compactEntry{byOperation: map[string]*compactMember{}}
 	}
-	help := &compactEntry{help: true, pageSize: pageSize, byOperation: map[string]*compactMember{}}
+	help := &compactEntry{
+		help: true, pageSize: pageSize, relaxedSearch: g.RelaxedSearch,
+		byOperation: map[string]*compactMember{}, byAlias: map[string]*compactMember{},
+	}
 	for _, t := range plan.members {
 		labels := t.info.AllLabels()
 		op := operationFor(t.info)
@@ -141,10 +167,21 @@ func (cat *compactCatalog) add(s *mcp.Server, plan *compactPlan, names map[strin
 			name: t.info.Name, labels: labels, schema: resolved, route: route, decode: t.decode,
 		}
 		m.index()
+		for _, alias := range strings.Fields(labels["search_alias"]) {
+			if prev := help.byAlias[alias]; prev != nil && prev != m {
+				return fmt.Errorf("duplicate search alias %q", alias)
+			}
+			help.byAlias[alias] = m
+		}
 		cat.hidden[m.name] = true
 		for _, e := range []*compactEntry{route, help} {
 			e.members = append(e.members, m)
 			e.byOperation[op] = m
+		}
+	}
+	for alias, m := range help.byAlias {
+		if other := help.byOperation[alias]; other != nil && other != m {
+			return fmt.Errorf("search alias %q shadows an operation", alias)
 		}
 	}
 	register := func(e *compactEntry, name, desc string, labels map[string]string, schema *jsonschema.Schema) error {
@@ -191,11 +228,12 @@ type compactInput struct {
 	Params    map[string]any `json:"params"`
 }
 type compactHelp struct {
+	ListAll   bool   `json:"list_all,omitempty" jsonschema:"Page through all visible operations instead of listing services"`
 	Operation string `json:"operation,omitempty" jsonschema:"Exact operation for full params schema"`
-	Query     string `json:"query,omitempty" jsonschema:"Search operation or description"`
+	Query     string `json:"query,omitempty" jsonschema:"Search names, aliases, descriptions, keywords and parameters"`
 	Service   string `json:"service,omitempty" jsonschema:"Filter by service"`
 	Limit     int    `json:"limit,omitempty" jsonschema:"Maximum summaries for this page (1-100)"`
-	Detail    string `json:"detail,omitempty" jsonschema:"auto includes params_schema for a unique search result; default summary"`
+	Detail    string `json:"detail,omitempty" jsonschema:"auto includes params_schema for a unique strict result; default summary"`
 	Offset    int    `json:"offset,omitempty" jsonschema:"Next page offset"`
 }
 

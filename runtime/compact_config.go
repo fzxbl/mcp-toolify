@@ -30,14 +30,15 @@ type CompactPolicy struct {
 // CompactGroup combines package, group label and match with AND. Name controls
 // the public prefix, independent of the original labels used for authorization.
 type CompactGroup struct {
-	Name        string         `toml:"name"`
-	Package     string         `toml:"package"`
-	Group       string         `toml:"group"`
-	Match       string         `toml:"match"`
-	Exclude     []string       `toml:"exclude"`
-	Help        string         `toml:"help"`
-	Description string         `toml:"description"`
-	Routes      []CompactRoute `toml:"routes"`
+	RelaxedSearch bool           `toml:"relaxed_search"` // enable ranked fallback for natural-language queries
+	Name          string         `toml:"name"`
+	Package       string         `toml:"package"`
+	Group         string         `toml:"group"`
+	Match         string         `toml:"match"`
+	Exclude       []string       `toml:"exclude"`
+	Help          string         `toml:"help"`
+	Description   string         `toml:"description"`
+	Routes        []CompactRoute `toml:"routes"`
 }
 
 // CompactRoute.Name is an exact public name. Use {group} in shared templates.

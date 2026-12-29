@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -27,6 +28,7 @@ func (m *compactMember) index() {
 		}
 	}
 	m.searchName = searchText(m.Operation)
+	m.keywords = " " + searchText(m.labels["keywords"]) + " "
 	fields := slices.Sorted(maps.Keys(m.schema.Schema().Properties))
 	m.search = searchText(strings.Join([]string{m.Operation, m.service, m.labels["keywords"], m.Description, strings.Join(fields, " ")}, " "))
 }
@@ -75,42 +77,54 @@ func (e *compactEntry) discover(rule *tokenRule, raw json.RawMessage) *mcp.CallT
 	if dec.Decode(&in) != nil || in.Offset < 0 || in.Limit < 0 || in.Limit > 100 || (in.Detail != "" && in.Detail != "auto" && in.Detail != "summary") {
 		return ToolError(fmt.Errorf("INVALID_PARAMS: invalid help options"))
 	}
-	allowed := func(m *compactMember) bool { return m != nil && e.allows(rule, m) && m.route.allows(rule, m) }
+	in.Query = strings.TrimSpace(in.Query)
+	if in.ListAll && (in.Query != "" || in.Service != "" || in.Operation != "") {
+		return ToolError(fmt.Errorf("INVALID_PARAMS: use list_all alone with pagination"))
+	}
+	if e.relaxedSearch && utf8.RuneCountInString(in.Query) > 256 {
+		return ToolError(fmt.Errorf("INVALID_PARAMS: query exceeds 256 characters"))
+	}
 	if in.Operation != "" {
 		m := e.byOperation[in.Operation]
-		if !allowed(m) {
+		if !e.discoverable(rule, m) {
 			return ToolError(fmt.Errorf("operation not available"))
 		}
 		return helpReply(map[string]any{"operation": m.Operation, "entry": m.Entry, "description": m.Description, "risk": m.Risk, "params_schema": m.schema.Schema()})
 	}
-	query := searchText(strings.TrimSpace(in.Query))
-	terms := strings.Fields(query)
+	browse := in.Service == "" && in.Query == "" && !in.ListAll
 	services := map[string]int{}
-	matches := []*compactMember{}
-	scores := map[*compactMember]int{}
+	var members []*compactMember
 	for _, m := range e.members {
-		if !allowed(m) {
-			continue
-		}
-		if in.Service == "" && query == "" {
-			services[m.service]++
-			continue
-		}
-		if in.Service != "" && in.Service != m.service {
-			continue
-		}
-		if score := m.score(query, terms); score > 0 {
-			scores[m] = score
-			matches = append(matches, m)
+		if (in.Service == "" || in.Service == m.service) && e.discoverable(rule, m) {
+			members = append(members, m)
+			if browse {
+				services[m.service]++
+			}
 		}
 	}
-	if in.Service == "" && query == "" {
-		return helpReply(map[string]any{"services": services})
+	if browse {
+		return helpReply(map[string]any{"services": services, "total": len(members)})
 	}
-	// Members already have deterministic operation order for ties.
-	slices.SortStableFunc(matches, func(a, b *compactMember) int { return scores[b] - scores[a] })
-	// A single exact operation (including "pool nodes" for "pool.nodes")
-	// wins over incidental description matches in the opt-in detail mode.
+
+	// Only registered aliases are exact matches. Ignore arguments in pasted
+	// examples. Neither arguments nor aliases enter the execution resolver.
+	name, _, _ := strings.Cut(in.Query, "(")
+	name = strings.TrimSpace(name)
+	query := searchText(in.Query)
+	var matches []searchHit
+	mode := "strict"
+	if in.Query != "" && strings.TrimSpace(query) == "" {
+		matches = []searchHit{}
+	} else if m := e.byAlias[name]; m != nil && slices.Contains(members, m) {
+		matches = []searchHit{{compactMember: m}}
+	} else if e.relaxedSearch && qualifiedName.MatchString(name) {
+		// Preserve prefix searches such as "pool.defrag" without broadening
+		// unknown or inaccessible dotted names into unrelated operations.
+		query = searchText(name)
+		matches, mode = rankMembers(members, query, false)
+	} else {
+		matches, mode = rankMembers(members, query, e.relaxedSearch)
+	}
 	if in.Detail == "auto" && len(matches) > 1 && matches[0].searchName == query && matches[1].searchName != query {
 		matches = matches[:1]
 	}
@@ -120,11 +134,36 @@ func (e *compactEntry) discover(rule *tokenRule, raw json.RawMessage) *mcp.CallT
 	}
 	start := min(in.Offset, len(matches))
 	end := min(start+limit, len(matches))
-	out := map[string]any{"operations": matches[start:end]}
+	out := map[string]any{"operations": matches[start:end], "total": len(matches)}
 	if end < len(matches) {
 		out["next_offset"] = end
 	}
-	if in.Detail == "auto" && len(matches) == 1 && start == 0 {
+	if in.Query != "" {
+		out["match_mode"] = mode
+		if len(matches) == 0 {
+			out["match_mode"] = "none"
+			out["hint"] = "未匹配到操作，请尝试单个业务词，或用空参数查看服务列表。"
+		} else if mode == "relaxed" {
+			out["hint"] = "已放宽匹配。请核对候选操作的用途，再用 operation 查看参数。"
+		}
+		if start == 0 && end > 0 {
+			top := matches[0]
+			if extra := top.labels["search_hint"]; extra != "" {
+				hint, _ := out["hint"].(string)
+				out["hint"] = hint + extra
+			}
+			var related []string
+			for _, t := range top.related {
+				if rule.allows(t.AllLabels()) {
+					related = append(related, t.Name)
+				}
+			}
+			if len(related) != 0 {
+				out["related_tools"] = related
+			}
+		}
+	}
+	if !in.ListAll && in.Detail == "auto" && mode == "strict" && len(matches) == 1 && start == 0 {
 		out["params_schema"] = matches[0].schema.Schema()
 	}
 	return helpReply(out)

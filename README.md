@@ -209,10 +209,15 @@ To compact one package at any size, use this configuration instead.
 ```toml
 [[compact.groups]]
 package = "inventory"
+relaxed_search = true
 exclude = ["name=inventory__docs", "capability=exec"]
 ```
 
 Call `inventory__help` with `{"query":"node list","detail":"auto"}`, then call the returned entry with `{"operation":"node_list","params":{}}` and fill in the required parameters. Member authorization and plugin labels are preserved. The Go equivalents are `cfg.CompactPolicy = toolify.AutoCompact()` and `cfg.CompactPolicy = toolify.CompactPackages("inventory")`. See the [selector, threshold and routing examples](README.zh-CN.md#compact-渐进式工具发现).
+
+Use `{}` for service counts or `{"list_all":true,"limit":50}` for a paged index. `total` counts visible matches before pagination. Pass `next_offset` back as `offset`. With `relaxed_search` enabled, queries up to 256 characters can fall back to ranked keyword matches and Chinese phrase segmentation over visible operations. Check `match_mode`, `matched_terms` and `hint`. For relaxed matches, request the canonical `operation` to inspect its schema before calling it.
+
+Use the member label `search_alias` for space-separated discovery aliases. Standalone documentation tools can call `runtime.LookupCompactOperation(ctx, "inventory__help", id)` with an alias or canonical ID to link to visible operations. Aliases never authorize execution.
 
 ## Documentation index
 
