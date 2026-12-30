@@ -2,6 +2,8 @@ package confirmclient
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -48,5 +50,30 @@ func TestAuthorizationIsolation(t *testing.T) {
 	db[key] = []byte("bad")
 	if a.Allows(ctx, "token", "alice", "call_api") {
 		t.Fatal("corrupt grant")
+	}
+}
+
+func TestAuthorizationScopeHints(t *testing.T) {
+	known := func(name string) bool { return name == "scale" }
+	for _, tt := range []struct {
+		input               string
+		lookup              func(string) bool
+		wantHint, wantError bool
+	}{
+		{`{"scope":"tools","tools":[{"name":"scale","purpose":"scale deployment"}]}`, known, false, false},
+		{`{"scope":"global"}`, known, true, false},
+		{`{"scope":"revoke"}`, known, false, false},
+		{`{"scope":"global"}`, nil, false, false},
+		{`{"scope":"revoke"}`, nil, false, false},
+		{`{"scope":"tools","tools":[{"name":"call_api","purpose":"one operation"}]}`, nil, false, true},
+	} {
+		var in AuthorizationInput
+		if err := json.Unmarshal([]byte(tt.input), &in); err != nil {
+			t.Fatal(err)
+		}
+		message, _, err := in.prompt(tt.lookup)
+		if (err != nil) != tt.wantError || strings.Contains(message, "可以只授权部分工具") != tt.wantHint {
+			t.Fatalf("%s: %s (%v)", tt.input, message, err)
+		}
 	}
 }

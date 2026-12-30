@@ -23,10 +23,11 @@ const AuthorizationTool = "request_authorization"
 // Supply both storage callbacks for shared storage or neither for memory.
 // A zero TTL means revocation. Storage errors never fall back to local grants.
 type Authorizations struct {
-	Service   string
-	Notice    string
-	Timeout   time.Duration
-	Identify  func(context.Context, mcp.Meta) (token, id string)
+	Service  string
+	Notice   string
+	Timeout  time.Duration
+	Identify func(context.Context, mcp.Meta) (token, id string)
+	// A nil KnownTool disables per-tool grants (for aggregate API gateways).
 	KnownTool func(string) bool
 	Load      func(context.Context, string) ([]byte, error)
 	Save      func(context.Context, string, []byte, time.Duration) error
@@ -43,15 +44,23 @@ type AuthorizationInput struct {
 }
 
 func (a *Authorizations) Tool() *mcp.Tool {
-	return &mcp.Tool{Name: AuthorizationTool, Title: "申请或撤销" + a.Service + "工具限时免确认授权",
-		Description: "仅当用户明确要求授权自主执行、免去后续重复确认或撤销授权时调用。立即申请，无需先执行业务。" +
-			"优先用 tools 一次列出全部所需工具及各自用途。仅在用户明确要求全局授权时使用 global。" +
-			"用户通过 MCP 表单选择期限，最长一个月。新授权替换旧授权。普通任务和定时任务均可复用。" + a.Notice,
+	tool := &mcp.Tool{Name: AuthorizationTool, Title: "申请或撤销" + a.Service + "工具限时免确认授权",
+		Description: "仅当用户明确要求授权自主执行、免去后续重复确认或撤销授权时调用。立即申请，无需先执行业务。"}
+	if a.KnownTool == nil {
+		tool.Description += "仅支持 global 授权本服务全部可用操作，或 revoke 撤销。不能按 API、地域或资源授权。"
+		tool.InputSchema = map[string]any{
+			"type": "object", "additionalProperties": false, "required": []string{"scope"},
+			"properties": map[string]any{"scope": map[string]any{"type": "string", "enum": []string{"global", "revoke"}}},
+		}
+	} else {
+		tool.Description += "优先用 tools 一次列出全部所需工具及各自用途。仅在用户明确要求全局授权时使用 global。"
 	}
+	tool.Description += "由本人在表单选择 1h、6h、12h、24h、3d、7d 或自定义整数小时，最长一个月。新授权替换旧授权。普通任务和定时任务均可复用。" + a.Notice
+	return tool
 }
 
 func (in AuthorizationInput) prompt(known func(string) bool) (string, []string, error) {
-	const notice = "\n新授权将替换原范围，适用于本人在当前令牌下的所有会话和定时任务。不同参数和写操作均免确认，原有权限和禁止规则仍生效。请选择期限，最长一个月。"
+	const notice = "\n不同参数和写操作均免确认。仅限本人当前令牌下的会话和定时任务。新授权替换原范围，原有权限和禁止规则仍生效。"
 	if in.Scope != "tools" && len(in.Tools) != 0 {
 		return "", nil, errors.New("仅 tools 范围可指定工具")
 	}
@@ -61,8 +70,15 @@ func (in AuthorizationInput) prompt(known func(string) bool) (string, []string, 
 	case "revoke":
 		return "撤销本人在当前服务和令牌下的限时授权，恢复逐次确认。", nil, nil
 	case "global":
-		message.WriteString("全局授权覆盖本服务当前及以后接入的所有工具。")
+		if known == nil {
+			message.WriteString("全局授权仅覆盖本服务的全部可用操作，无法限定到某个 API。")
+		} else {
+			message.WriteString("全局授权覆盖本服务当前及以后接入的所有工具。其他服务不受影响。\n可以只授权部分工具。建议在对话中指定需要的工具。")
+		}
 	case "tools":
+		if known == nil {
+			return "", nil, errors.New("此服务仅支持 global 或 revoke，不能按工具授权")
+		}
 		if len(in.Tools) == 0 {
 			return "", nil, errors.New("请列出工具及各自的用途")
 		}
@@ -107,35 +123,48 @@ func (a *Authorizations) Request(ctx context.Context, req *mcp.CallToolRequest, 
 	if len(message) > 2048 {
 		return nil, nil, errors.New("授权清单过长，请精简用途说明")
 	}
-	options := []string{"授权 1 天", "授权 7 天", "授权 1 个月"}
+	name := "authorization_hours"
+	now := time.Now()
+	maxHours := int(monthLater(now).Sub(now) / time.Hour)
+	field := map[string]any{"type": "integer", "title": "授权小时数", "minimum": 1, "maximum": maxHours,
+		"description": "1h、6h、12h、24h、3d（72h）、7d（168h）或自定义整数小时，最长一个月。"}
 	if in.Scope == "revoke" {
-		options = []string{"确认撤销"}
+		name = "authorization_period"
+		field = map[string]any{"type": "string", "enum": []string{"确认撤销"}}
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.Timeout)
 	defer cancel()
 	answer, err := req.Session.Elicit(ctx, &mcp.ElicitParams{
 		Mode: "form", Message: message,
 		RequestedSchema: map[string]any{
-			"type": "object", "required": []string{"authorization_period"},
-			"properties": map[string]any{"authorization_period": map[string]any{"type": "string", "enum": options}},
+			"type": "object", "required": []string{name},
+			"properties": map[string]any{name: field},
 		},
 	})
 	if err != nil || ctx.Err() != nil || answer == nil || answer.Action != "accept" || len(answer.Content) != 1 {
 		return nil, nil, errors.New("未完成本人确认，授权未变更")
 	}
-	choice, _ := answer.Content["authorization_period"].(string)
-	if !slices.Contains(options, choice) {
-		return nil, nil, errors.New("无效的授权选择")
-	}
-	now := time.Now()
+	now = time.Now()
 	grant := authorization{Tools: names, Global: in.Scope == "global", Issued: now}
-	switch choice {
-	case "授权 1 天":
-		grant.Until = now.Add(24 * time.Hour)
-	case "授权 7 天":
-		grant.Until = now.Add(7 * 24 * time.Hour)
-	case "授权 1 个月":
-		grant.Until = monthLater(now)
+	choice, _ := answer.Content[name].(string)
+	result := "已撤销本服务的限时授权"
+	if in.Scope == "revoke" {
+		if choice != "确认撤销" {
+			return nil, nil, errors.New("无效的撤销选择")
+		}
+	} else {
+		// MCP decodes JSON numbers in ElicitResult.Content as float64.
+		hours, ok := answer.Content[name].(float64)
+		if !ok || hours < 1 || hours > float64(maxHours) || hours != float64(int(hours)) {
+			return nil, nil, errors.New("授权小时数必须是有效的正整数")
+		}
+		grant.Until = now.Add(time.Duration(hours) * time.Hour)
+		if grant.Until.After(monthLater(now)) {
+			return nil, nil, errors.New("授权最长一个月，请重新选择期限")
+		}
+		choice = fmt.Sprintf("%d 小时", int(hours))
+		result = fmt.Sprintf("已授权 %s，到期时间 %s（北京时间）", choice,
+			grant.Until.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05"))
 	}
 	if err := a.replace(ctx, a.key(token, id), grant); err != nil {
 		return nil, nil, errors.New("授权保存失败")
@@ -148,7 +177,7 @@ func (a *Authorizations) Request(ctx context.Context, req *mcp.CallToolRequest, 
 	} else {
 		slog.InfoContext(ctx, event)
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "授权设置已更新"}}}, nil, nil
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: result}}}, nil, nil
 }
 
 // Same Beijing wall time next month, capped at its last day.

@@ -35,7 +35,7 @@ When the user explicitly requests autonomous execution, call `request_authorizat
 {"scope":"tools","tools":[{"name":"scale","purpose":"Set replicas"},{"name":"notify","purpose":"Notify the owner"}]}
 ```
 
-Use `{"scope":"global"}` for all current and future tools on this server or `{"scope":"revoke"}` to revoke. Each change requires a fresh MCP form response. The user selects one day, seven days or one calendar month, capped at the last day of the next month in Beijing time. Each new grant replaces the previous scope. Use never extends expiry.
+Use `{"scope":"global"}` for all current and future tools on this server or `{"scope":"revoke"}` to revoke. Each change requires a fresh MCP form response. The user enters a positive integer in `authorization_hours`. The Feishu client offers 1h, 6h, 12h, 24h, 3d, 7d and custom hours. The maximum is one calendar month from confirmation, capped at the last day of the next month in Beijing time. Global requests remind users that individual tools can be authorized instead. Each new grant replaces the previous scope. Use never extends expiry.
 
 The token name and verified requester ID bind the grant across sessions. A grant includes all arguments, writes and members of any selected compact entry. Token checks, allowlists and deny rules still apply. Reused approvals set `confirm.enforced_by=authorization`. Delegations and projection errors always follow the original policy. The tool is absent in `infra_only` mode.
 

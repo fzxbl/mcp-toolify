@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,6 +84,12 @@ reason="forbidden"
 				return &mcp.ElicitResult{Action: choice}, nil
 			}
 			content := map[string]any{"authorization_period": choice}
+			if hours, err := strconv.ParseFloat(choice, 64); err == nil {
+				content = map[string]any{"authorization_hours": hours}
+			}
+			if tool == runtime.AuthorizationTool && strings.Contains(req.Params.Message, "可以只授权部分工具") != strings.Contains(args, "\"global\"") {
+				t.Errorf("unexpected scope hint: %s", req.Params.Message)
+			}
 			if choice == "boolean" {
 				content = map[string]any{"approve": true}
 			}
@@ -105,17 +112,21 @@ reason="forbidden"
 	const tools = `{"scope":"tools","tools":[{"name":"scale","purpose":"扩容"},{"name":"notify","purpose":"通知负责人"}]}`
 	const all = `{"scope":"global"}`
 	for _, id := range []string{"", "outsider"} {
-		call(id, runtime.AuthorizationTool, tools, "授权 7 天", true, 0)
+		call(id, runtime.AuthorizationTool, tools, "168", true, 0)
 	}
 	for _, args := range []string{`{}`, `{"scope":"tools"}`, `{"scope":"global","tools":[{"name":"scale","purpose":"扩容"}]}`,
 		`{"scope":"tools","tools":[{"name":"unknown","purpose":"test"}]}`, `{"scope":"tools","tools":[{"name":"request_authorization","purpose":"test"}]}`} {
-		call("alice", runtime.AuthorizationTool, args, "授权 7 天", true, 0)
+		call("alice", runtime.AuthorizationTool, args, "168", true, 0)
 	}
-	for _, bad := range []string{"decline", "cancel", "boolean", "授权 1 年"} {
+	for _, bad := range []string{"decline", "cancel", "boolean", "授权 1 年", "0", "-1", "1.5", "745", "确认撤销"} {
 		call("alice", runtime.AuthorizationTool, all, bad, true, 1)
 	}
 	call("alice", "scale", "{}", "decline", true, 1)
-	call("alice", runtime.AuthorizationTool, tools, "授权 7 天", false, 1)
+	for _, hours := range []string{"1", "6", "12", "24", "72", "168"} {
+		call("alice", runtime.AuthorizationTool, tools, hours, false, 1)
+	}
+	call("alice", runtime.AuthorizationTool, all, "0", true, 1)
+	call("alice", runtime.AuthorizationTool, `{"scope":"revoke"}`, "12", true, 1)
 	if executed.Load() != 0 {
 		t.Fatal("authorization ran a business tool")
 	}
@@ -123,11 +134,11 @@ reason="forbidden"
 	call("alice", "notify", "{}", "decline", false, 0)
 	call("alice", "delete", "{}", "decline", true, 1)
 	call("bob", "scale", "{}", "decline", true, 1)
-	call("alice", runtime.AuthorizationTool, all, "授权 1 个月", false, 1)
+	call("alice", runtime.AuthorizationTool, all, "9", false, 1)
 	call("alice", "delete", "{}", "decline", false, 0)
 	call("alice", "forbidden", "{}", "decline", true, 0)
 	call("alice", "broken", "{}", "decline", true, 1)
-	call("alice", runtime.AuthorizationTool, tools, "授权 1 天", false, 1)
+	call("alice", runtime.AuthorizationTool, tools, "24", false, 1)
 	call("alice", "delete", "{}", "decline", true, 1)
 	call("alice", runtime.AuthorizationTool, `{"scope":"revoke"}`, "确认撤销", false, 1)
 	call("alice", "scale", "{}", "decline", true, 1)
