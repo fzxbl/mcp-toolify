@@ -19,7 +19,7 @@ func jsonlID(t *testing.T, lines ...string) string {
 func TestExploreStat(t *testing.T) {
 	hostStore(t)
 	id := jsonlID(t, `{"app":"a","cpu":1}`)
-	out, err := explore(exploreInput{ID: id, Op: opStat})
+	out, err := explore(t.Context(), exploreInput{ID: id, Op: opStat})
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestExploreStat(t *testing.T) {
 func TestExploreReadPagesByLine(t *testing.T) {
 	hostStore(t)
 	id := jsonlID(t, `{"n":1}`, `{"n":2}`, `{"n":3}`)
-	first, err := explore(exploreInput{ID: id, Op: opRead, Limit: 2})
+	first, err := explore(t.Context(), exploreInput{ID: id, Op: opRead, Limit: 2})
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -46,7 +46,7 @@ func TestExploreReadPagesByLine(t *testing.T) {
 		t.Error("还有第三行时 eof 不能为真，否则调用方会停在半路")
 	}
 	next, _ := first["next_line_offset"].(int)
-	second, err := explore(exploreInput{ID: id, Op: opRead, LineOffset: next})
+	second, err := explore(t.Context(), exploreInput{ID: id, Op: opRead, LineOffset: next})
 	if err != nil {
 		t.Fatalf("read 第二页: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestExploreReadBudgetTruncates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	out, err := explore(exploreInput{ID: id, Op: opRead, MaxBytes: 33})
+	out, err := explore(t.Context(), exploreInput{ID: id, Op: opRead, MaxBytes: 33})
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestExploreGrep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	out, err := explore(exploreInput{ID: id, Op: opGrep, Pattern: "^ERROR"})
+	out, err := explore(t.Context(), exploreInput{ID: id, Op: opGrep, Pattern: "^ERROR"})
 	if err != nil {
 		t.Fatalf("grep: %v", err)
 	}
@@ -103,10 +103,10 @@ func TestExploreGrep(t *testing.T) {
 func TestExploreGrepNeedsPattern(t *testing.T) {
 	hostStore(t)
 	id := jsonlID(t, `{"n":1}`)
-	if _, err := explore(exploreInput{ID: id, Op: opGrep}); err == nil {
+	if _, err := explore(t.Context(), exploreInput{ID: id, Op: opGrep}); err == nil {
 		t.Fatal("op=grep 缺 pattern 必须报错")
 	}
-	if _, err := explore(exploreInput{ID: id, Op: opGrep, Pattern: "("}); err == nil {
+	if _, err := explore(t.Context(), exploreInput{ID: id, Op: opGrep, Pattern: "("}); err == nil {
 		t.Fatal("非法正则必须报错")
 	}
 }
@@ -116,7 +116,7 @@ func TestExploreGrepNeedsPattern(t *testing.T) {
 func TestExploreSchemaUsesFirstLineForJSONL(t *testing.T) {
 	hostStore(t)
 	id := jsonlID(t, `{"app":"a","status":{"detail":{"n":1}}}`)
-	shallow, err := explore(exploreInput{ID: id, Op: opSchema, Depth: 1})
+	shallow, err := explore(t.Context(), exploreInput{ID: id, Op: opSchema, Depth: 1})
 	if err != nil {
 		t.Fatalf("schema depth=1: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestExploreSchemaUsesFirstLineForJSONL(t *testing.T) {
 	if top["app"] != "string" || top["status"] != "object" {
 		t.Errorf("depth=1 应只展开一层，实际 = %v", top)
 	}
-	deep, err := explore(exploreInput{ID: id, Op: opSchema, Depth: 3})
+	deep, err := explore(t.Context(), exploreInput{ID: id, Op: opSchema, Depth: 3})
 	if err != nil {
 		t.Fatalf("schema depth=3: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestExploreSchemaUsesFirstLineForJSONL(t *testing.T) {
 func TestExploreJQPerLine(t *testing.T) {
 	hostStore(t)
 	id := jsonlID(t, `{"app":"a","cpu":1}`, `{"app":"b","cpu":2}`)
-	out, err := explore(exploreInput{ID: id, Op: opJQ, JqExpr: ".app"})
+	out, err := explore(t.Context(), exploreInput{ID: id, Op: opJQ, JqExpr: ".app"})
 	if err != nil {
 		t.Fatalf("jq: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestExploreJQOnJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	out, err := explore(exploreInput{ID: id, Op: opJQ, JqExpr: ".items[0].id"})
+	out, err := explore(t.Context(), exploreInput{ID: id, Op: opJQ, JqExpr: ".items[0].id"})
 	if err != nil {
 		t.Fatalf("jq: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestExploreRejectsStructuredOpsOnText(t *testing.T) {
 		t.Fatalf("Put: %v", err)
 	}
 	for _, op := range []string{opSchema, opJQ} {
-		_, err := explore(exploreInput{ID: id, Op: op, JqExpr: "."})
+		_, err := explore(t.Context(), exploreInput{ID: id, Op: op, JqExpr: "."})
 		if err == nil {
 			t.Errorf("text 上的 op=%s 必须报错", op)
 			continue
@@ -190,7 +190,7 @@ func TestExploreRejectsStructuredOpsOnText(t *testing.T) {
 func TestExploreRejectsBadID(t *testing.T) {
 	hostStore(t)
 	for _, id := range []string{"", "../../etc/passwd", "zz/../x", strings.Repeat("a", 500)} {
-		if _, err := explore(exploreInput{ID: id, Op: opStat}); err == nil {
+		if _, err := explore(t.Context(), exploreInput{ID: id, Op: opStat}); err == nil {
 			t.Errorf("id %q 必须被拒绝", id)
 		}
 	}
@@ -200,7 +200,7 @@ func TestExploreRejectsBadID(t *testing.T) {
 func TestExploreUnknownOp(t *testing.T) {
 	hostStore(t)
 	id := jsonlID(t, `{"n":1}`)
-	_, err := explore(exploreInput{ID: id, Op: "tail"})
+	_, err := explore(t.Context(), exploreInput{ID: id, Op: "tail"})
 	if err == nil || !strings.Contains(err.Error(), "stat") {
 		t.Fatalf("err = %v，应列出可用的 op", err)
 	}

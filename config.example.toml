@@ -262,7 +262,8 @@ deny = ["!risk", "!capability", "dangerous=true"]
 #       Omit / 0 => 65536; there is deliberately no way to disable spilling.
 #     - max_file_mib / max_total_mib: hard disk caps, in MiB (not bytes — these are
 #       capacity decisions, and 67108864 has to be done in your head). Omit / 0 =>
-#       64 per file and 512 for the directory. Over the per-file cap the write fails
+#       64 per file and 512 for the directory. Set max_file_mib = -1 to apply only
+#       the directory quota. Over the per-file cap the write fails
 #       (and on_error decides); over the total cap the oldest files are evicted
 #       first, and only if that cannot free enough room does the write fail.
 #     - ttl / gc_interval: retention and sweep period, as duration STRINGS
@@ -306,6 +307,7 @@ deny = ["!risk", "!capability", "dangerous=true"]
 #       错误态结果（isError）同样落盘。省略/填 0 => 65536；刻意不提供「关闭落盘」的写法。
 #     - max_file_mib / max_total_mib：磁盘硬上限，单位 **MiB**（不是字节——这两项是容量
 #       决策，写成 67108864 得心算）。省略/填 0 => 单文件 64、目录总量 512。
+#       max_file_mib = -1 时只限制目录总量。
 #       超单文件上限直接写失败（由 on_error 决定后续）；超总量上限先按最旧优先淘汰，
 #       腾不出空间才失败。
 #     - ttl / gc_interval：保留时长与回收扫描周期，写成**时长字符串**（"30m"、"2h"）。

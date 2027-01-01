@@ -41,13 +41,13 @@ const (
 // exploreInput 是 spill_explore 的入参。
 type exploreInput struct {
 	ID         string `json:"id" jsonschema:"spill 内容 id（工具返回的摘要或 spill:// 后面那段）"`
-	Op         string `json:"op" jsonschema:"操作：stat / read / grep / schema / jq"`
-	LineOffset int    `json:"line_offset" jsonschema:"read 的起始行（0 基）"`
-	Limit      int    `json:"limit" jsonschema:"read/grep 返回行数上限（jsonl 首次探索建议取 1）"`
-	Pattern    string `json:"pattern" jsonschema:"grep 的正则"`
-	JqExpr     string `json:"jq_expr" jsonschema:"jq 表达式（仅 json/jsonl）"`
-	Depth      int    `json:"depth" jsonschema:"schema 递归展开层数（不填按 2）"`
-	MaxBytes   int    `json:"max_bytes" jsonschema:"返回字节上限（不填按 1MiB）"`
+	Op         string `json:"op,omitempty" jsonschema:"操作：stat / read / grep / schema / jq"`
+	LineOffset int    `json:"line_offset,omitempty" jsonschema:"read 的起始行（0 基）"`
+	Limit      int    `json:"limit,omitempty" jsonschema:"read/grep 返回行数上限（jsonl 首次探索建议取 1）"`
+	Pattern    string `json:"pattern,omitempty" jsonschema:"grep 的正则"`
+	JqExpr     string `json:"jq_expr,omitempty" jsonschema:"jq 表达式（仅 json/jsonl）"`
+	Depth      int    `json:"depth,omitempty" jsonschema:"schema 递归展开层数（不填按 2）"`
+	MaxBytes   int    `json:"max_bytes,omitempty" jsonschema:"返回字节上限（不填按 1MiB）"`
 }
 
 // exploreDesc 是工具描述。它同时是给模型的使用说明，因此把「先摸结构再提取」
@@ -72,7 +72,7 @@ func addExploreTool(s *mcp.Server) {
 // handleExplore 是工具处理函数。
 func handleExplore(ctx context.Context, req *mcp.CallToolRequest,
 	in exploreInput) (*mcp.CallToolResult, any, error) {
-	out, err := explore(in)
+	out, err := explore(ctx, in)
 	if err != nil {
 		return runtime.ToolError(err), nil, nil
 	}
@@ -80,8 +80,9 @@ func handleExplore(ctx context.Context, req *mcp.CallToolRequest,
 }
 
 // explore 执行一次探索。
-func explore(in exploreInput) (map[string]any, error) {
-	rc, info, err := Open(in.ID)
+func explore(ctx context.Context, in exploreInput) (map[string]any, error) {
+	caller := ownerOfSubject(runtime.SubjectFromContext(ctx))
+	rc, info, err := openFor(in.ID, &caller)
 	if err != nil {
 		return nil, err
 	}

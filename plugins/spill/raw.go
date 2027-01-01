@@ -148,16 +148,11 @@ func (s *store) noteWrite(id string, written int64) {
 // payload 起始偏移与文件信息。
 //
 // 过期文件按「不存在」处理：TTL 是对使用方的承诺，不该取决于回收协程的周期。
-// 中间件落盘的 <id>.json 信封不在这里的服务范围内——它是一次调用的完整结果，
-// 由下载端点整份提供，探索它没有「边写边读」的语义。
+// 自动落盘的 JSON 包含完整调用结果，探索时从文件开头读取。
 func (s *store) openContent(id string) (*os.File, rawHeader, int64, os.FileInfo, error) {
 	name, kind, format, ok := s.resolve(id)
 	if !ok {
 		return nil, rawHeader{}, 0, nil, fmt.Errorf("spill 内容 %s 不存在", id)
-	}
-	if kind == kindEnvelope {
-		return nil, rawHeader{}, 0, nil,
-			fmt.Errorf("spill 内容 %s 是中间件落盘的调用结果，请用下载地址整份取回", id)
 	}
 	f, err := s.openFile(name)
 	if err != nil {
@@ -170,6 +165,18 @@ func (s *store) openContent(id string) (*os.File, rawHeader, int64, os.FileInfo,
 			err = fmt.Errorf("spill 内容 %s 不可用（已过期或不是普通文件）", id)
 		}
 		return nil, rawHeader{}, 0, nil, err
+	}
+	if kind == kindEnvelope {
+		// writeSpillJSON 总是先写 owner，只解析有界的文件头。
+		dec := json.NewDecoder(io.NewSectionReader(f, 0, ownerHeaderLimit))
+		start, err := dec.Token()
+		key, keyErr := dec.Token()
+		hdr := rawHeader{Name: name, Format: FormatJSON}
+		if err != nil || start != json.Delim('{') || keyErr != nil || key != "owner" || dec.Decode(&hdr.Owner) != nil {
+			_ = f.Close()
+			return nil, rawHeader{}, 0, nil, fmt.Errorf("spill 文件缺少有效属主")
+		}
+		return f, hdr, 0, fi, nil
 	}
 	if kind == kindExtern {
 		// 第三方写入方的文件里没有文件头，payload 从 0 开始（见 extern.go）。

@@ -111,7 +111,7 @@ func TestTotalQuotaFailsWhenNothingToEvict(t *testing.T) {
 	}
 }
 
-// TestQuotaConfigDefaultsAndValidation：上限有默认值、负数报错、
+// TestQuotaConfigDefaultsAndValidation：上限有默认值、只有单文件允许 -1、
 // 单文件上限大于总量上限报错（那样任何一次大结果都落不下来）。
 func TestQuotaConfigDefaultsAndValidation(t *testing.T) {
 	o := okOptions(t, Section{})
@@ -119,8 +119,12 @@ func TestQuotaConfigDefaultsAndValidation(t *testing.T) {
 		o.Quota.MaxTotalBytes != defaultMaxTotalMiB<<20 {
 		t.Errorf("默认上限 = %+v", o.Quota)
 	}
+	unlimited := okOptions(t, Section{MaxFileMiB: -1, MaxTotalMiB: 20480})
+	if unlimited.Quota.MaxFileBytes != 0 || unlimited.Quota.MaxTotalBytes != 20<<30 {
+		t.Fatalf("unlimited files, 20 GiB total: %+v", unlimited.Quota)
+	}
 	bad := []Section{
-		{MaxFileMiB: -1},
+		{MaxFileMiB: -2},
 		{MaxTotalMiB: -1},
 		{MaxFileMiB: 100, MaxTotalMiB: 1},
 		// 大到换算成字节就溢出 int64：宁可启动失败，也不要把负数上限带上线

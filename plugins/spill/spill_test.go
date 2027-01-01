@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/fzxbl/mcp-toolify/runtime"
@@ -209,10 +210,7 @@ func TestSpillCountsNonTextContent(t *testing.T) {
 	}
 }
 
-// TestSpillClearsStructuredContent：生成的工具把同一份大 payload 同时放进
-// Content 与 StructuredContent（SDK 行为）。只改 Content 等于没落盘——
-// structuredContent 会原样过线进模型。
-func TestSpillClearsStructuredContent(t *testing.T) {
+func TestSpillReplacesStructuredContentWithReference(t *testing.T) {
 	withBaseURL(t, "http://127.0.0.1:8011")
 	st := newTestStore(t, time.Hour, time.Hour)
 	payload := json.RawMessage(`{"result":"` + strings.Repeat("s", 4096) + `"}`)
@@ -224,8 +222,10 @@ func TestSpillClearsStructuredContent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler: %v", err)
 	}
-	if res.Tool.StructuredContent != nil {
-		t.Errorf("落盘后 structuredContent 必须清空，实际 %v", res.Tool.StructuredContent)
+	ref := res.Tool.StructuredContent.(spilledResult).Spill
+	if ref.ID == "" || ref.SizeBytes <= int64(len(payload)) || ref.Format != FormatJSON ||
+		!strings.Contains(ref.DownloadURL, ref.ID) || !strings.Contains(resultText(t, res), ref.ID) {
+		t.Fatalf("invalid reference: %+v", ref)
 	}
 }
 
@@ -242,7 +242,7 @@ func TestSpillMeasuresStructuredOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler: %v", err)
 	}
-	if res.Tool.StructuredContent != nil || !strings.Contains(resultText(t, res), "/spill/") {
+	if res.Tool.StructuredContent.(spilledResult).Spill.ID == "" || !strings.Contains(resultText(t, res), "/spill/") {
 		t.Errorf("只在 structuredContent 里的大结果没有落盘: %+v", res.Tool)
 	}
 }
@@ -334,5 +334,58 @@ func breakStore(t *testing.T, st *store) {
 	t.Helper()
 	if err := st.root.Close(); err != nil {
 		t.Fatalf("close root: %v", err)
+	}
+}
+
+func TestSpillExploreChecksOwnerAndPreservesEnvelope(t *testing.T) {
+	st := hostStore(t)
+	owner := &runtime.Subject{Token: "ops", ID: "alice"}
+	ctx := runtime.WithSubject(t.Context(), owner)
+	payload := map[string]any{"rows": strings.Repeat("x", 4300)}
+	mw := middleware(okOptions(t, Section{ThresholdBytes: 512}), st)
+	orig := &runtime.Result{Tool: &mcp.CallToolResult{StructuredContent: payload}}
+	res, err := mw(handlerReturning(orig))(ctx, &runtime.Call{Tool: "test", Method: "tools/call", Subject: owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := res.Tool.StructuredContent.(spilledResult).Spill
+	req := exploreInput{ID: ref.ID, Op: opJQ, JqExpr: ".structuredContent.rows | length"}
+	out, err := explore(ctx, req)
+	if err != nil || out["values"].([]string)[0] != "4300" {
+		t.Fatalf("jq: %v %v", out, err)
+	}
+	raw, err := PutFor(owner, "stdout", FormatText, []byte("row\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{raw, ref.ID} {
+		for _, other := range []*runtime.Subject{{Token: "ops", ID: "bob"}, {Token: "another", ID: "alice"}, {Token: "ops"}} {
+			if _, err := explore(runtime.WithSubject(t.Context(), other), exploreInput{ID: id, Op: opStat}); err == nil {
+				t.Fatal("another caller could read a private spill")
+			}
+		}
+	}
+}
+
+func TestSpillSchemaKeepsLocalDefinitions(t *testing.T) {
+	original := &mcp.Tool{Name: "read", OutputSchema: map[string]any{
+		"type": "object", "required": []string{"value"}, "additionalProperties": false,
+		"$defs":      map[string]any{"item": map[string]any{"type": "integer"}},
+		"properties": map[string]any{"value": map[string]any{"$ref": "#/$defs/item"}},
+	}}
+	list := &mcp.ListToolsResult{Tools: []*mcp.Tool{original}}
+	if err := advertiseSpill(list); err != nil {
+		t.Fatal(err)
+	}
+	if list.Tools[0] == original {
+		t.Fatal("mutated registered tool")
+	}
+	s := list.Tools[0].OutputSchema.(*jsonschema.Schema)
+	v, err := s.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Validate(map[string]any{"value": 1}) != nil || v.Validate(map[string]any{"value": "bad"}) == nil || v.Validate(map[string]any{"spill": map[string]any{}}) == nil {
+		t.Fatal("invalid inline/spill schema")
 	}
 }

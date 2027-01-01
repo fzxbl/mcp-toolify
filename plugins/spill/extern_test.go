@@ -31,7 +31,7 @@ func TestCreatePathThirdPartyWriter(t *testing.T) {
 	}
 	_ = f.Close()
 
-	out, err := explore(exploreInput{ID: id, Op: opRead})
+	out, err := explore(t.Context(), exploreInput{ID: id, Op: opRead})
 	if err != nil {
 		t.Fatalf("explore(read): %v", err)
 	}

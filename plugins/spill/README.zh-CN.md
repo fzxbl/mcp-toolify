@@ -47,7 +47,7 @@ on_error        = "deny"                       # 落盘失败时：deny（默认
   多个部署共享同一 `dir` 时不会互删。
 - `preview_bytes`（默认 `2048`）：改写后的摘要里保留多少字节预览。文本段取前若干字节；
   非文本段只写一行描述（类型 + MIME + 字节数），预览里不会出现 base64 原文。
-- `max_file_mib`（默认 `64`，单位 MiB）：单个 spill 文件上限，超了直接失败（走 `on_error`）。
+- `max_file_mib`（默认 `64`，单位 MiB）：单个 spill 文件上限，超了直接失败（走 `on_error`）。设为 `-1` 可取消单文件上限，目录总量限制继续生效。
 - `max_total_mib`（默认 `512`，单位 MiB）：落盘目录总量上限，超了先按最旧优先淘汰，
   腾不出空间才失败。配 `max_file_mib > max_total_mib` 会启动失败——那样单个文件就能顶穿总量
   上限，任何一次大结果都落不下来。
@@ -127,8 +127,10 @@ MCP Subject，那层校验只会把所有直链都拦成 404。
 
 - **错误态结果（`IsError`）同样落盘**：一条几十兆的错误堆栈对上下文的伤害和成功结果没有区别。
   改写后保留 `IsError`，模型仍然知道这次调用失败了。
-- **`structuredContent` 必然被丢掉**：生成的工具会把同一份 payload 同时放进 `Content` 与
-  `structuredContent`，只改 `Content` 的话大结果照样过线进模型。
+- 小结果保持原样。自动落盘时，`structuredContent.spill` 提供 `id`、`size_bytes`、`format` 和可选的 `download_url`。
+  有输出声明的工具在 `tools/list` 中用 `anyOf` 声明原结果和引用两种格式。工具处理函数仍按原声明校验。
+  `spill_explore` 可用 `op=jq` 从文件里的 `.structuredContent` 或 `.content` 提取数据。
+  自动落盘和 `CreateFor` 写入的内容按 token 用途及原调用身份校验探索权限。公开下载链接的访问规则不变。
 - **不落 `tools/list` 等非 `tools/call` 的结果**：把工具清单换成下载链接等于把它藏起来。
 - **落盘内容是工具结果原文**，会在磁盘上留 `ttl` 那么久。工具返回值里若有敏感数据，目录权限
   （`0700`）、不可猜测的 id 与 `ttl` 就是它的全部保护——把 `ttl` 配得很长要想清楚这一点。

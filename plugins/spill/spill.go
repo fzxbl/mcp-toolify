@@ -16,7 +16,7 @@
 //  3. 落盘失败绝不静默。默认 on_error = "deny"（fail-closed）：宁可让这次调用失败，
 //     也不把超过阈值的结果原样返回——那正是本插件要防的事。显式配成 "warn" 才降级为
 //     「保留原结果 + 打告警日志」，此时上下文会被大结果撑一次。
-//  4. 磁盘有硬上限：max_file_mib（单文件）与 max_total_mib（目录总量），单位是 MiB。超单文件
+//  4. max_file_mib（单文件，-1 表示不限）与 max_total_mib（目录总量）单位为 MiB。超单文件
 //     上限直接失败（走 on_error），超总量上限先按最旧优先淘汰，腾不出空间才失败。
 //     落盘文件按 ttl 到期回收（gc_interval 为扫描周期），进程退出时只停回收协程、
 //     不删文件（正在下载的结果不该因一次重启消失），残留文件由下次启动的首轮扫描清掉。
@@ -123,7 +123,7 @@ type Section struct {
 	GCInterval string `toml:"gc_interval"`
 	// PreviewBytes 是摘要里保留的预览字节数；省略或 0 取 2048。
 	PreviewBytes int `toml:"preview_bytes"`
-	// MaxFileMiB 是单个 spill 文件的上限（**MiB**）；省略或 0 取 64。
+	// MaxFileMiB 是单个 spill 文件的上限（**MiB**）；省略或 0 取 64，-1 不限。
 	MaxFileMiB int64 `toml:"max_file_mib"`
 	// MaxTotalMiB 是落盘目录的总量上限（**MiB**）；省略或 0 取 512。
 	MaxTotalMiB int64 `toml:"max_total_mib"`
@@ -195,9 +195,8 @@ func (s Section) normalize() (options, error) {
 
 // quota 校验两个 MiB 上限并换算成字节（store 内部一律按字节记账）。
 func (s Section) quota() (quota, error) {
-	if s.MaxFileMiB < 0 || s.MaxTotalMiB < 0 {
-		return quota{}, fmt.Errorf("max_file_mib=%d / max_total_mib=%d 不能为负"+
-			"（0 表示取默认值）", s.MaxFileMiB, s.MaxTotalMiB)
+	if s.MaxFileMiB < -1 || s.MaxTotalMiB < 0 {
+		return quota{}, fmt.Errorf("max_file_mib=%d 必须 ≥ -1，max_total_mib=%d 必须 ≥ 0", s.MaxFileMiB, s.MaxTotalMiB)
 	}
 	// 上界不是洁癖：MiB 左移 20 位后若溢出 int64 会变成**负数**，而负的上限被 store
 	// 当成「不限」——一个写错的巨大值就会静默关掉磁盘保护。
@@ -206,7 +205,10 @@ func (s Section) quota() (quota, error) {
 			"换算成字节会溢出（上限 %d MiB）", s.MaxFileMiB, s.MaxTotalMiB, int64(maxQuotaMiB))
 	}
 	fileMiB, totalMiB := s.MaxFileMiB, s.MaxTotalMiB
-	if fileMiB == 0 {
+	switch fileMiB {
+	case -1:
+		fileMiB = 0 // Both the JSON writer and the streaming writer use zero for unlimited.
+	case 0:
 		fileMiB = defaultMaxFileMiB
 	}
 	if totalMiB == 0 {
@@ -282,10 +284,14 @@ func Install(r *runtime.Registry) error {
 	// 启动日志声明生效策略：on_error 决定「落盘失败时这次调用还算不算成功」，
 	// 阈值/TTL/上限决定「什么会被落盘、能取回多久、最多占多少盘」，
 	// 最后一行声明下载端点的**实际路径**与公开下载语义。
+	fileMiB := o.Quota.MaxFileBytes >> mibShift
+	if fileMiB == 0 {
+		fileMiB = -1
+	}
 	logf(st.log, slog.LevelInfo, "", "[mcp] spill: on_error=%s threshold_bytes=%d(序列化后字节) ttl=%s gc_interval=%s "+
 		"preview_bytes=%d max_file_mib=%d max_total_mib=%d dir=%s",
 		o.OnError, o.Threshold, o.TTL, o.GCInterval, o.PreviewBytes,
-		o.Quota.MaxFileBytes>>mibShift, o.Quota.MaxTotalBytes>>mibShift, o.Dir)
+		fileMiB, o.Quota.MaxTotalBytes>>mibShift, o.Dir)
 	// 这行要回显下载端点的**实际路径**，所以打在 build 期钩子里：挂载前缀由宿主在
 	// Registry.Mount 里给出，那发生在 Install 之后；在 Install 里打会回显没加前缀的路径。
 	r.OnBuild(func() error {
@@ -308,6 +314,11 @@ func middleware(o options, st *store) runtime.Middleware {
 	return func(next runtime.Handler) runtime.Handler {
 		return func(ctx context.Context, c *runtime.Call) (*runtime.Result, error) {
 			res, err := next(ctx, c)
+			if err == nil && res != nil && res.List != nil {
+				if err := advertiseSpill(res.List); err != nil {
+					return nil, err
+				}
+			}
 			if !spillable(res, err) {
 				return res, err
 			}
@@ -372,14 +383,14 @@ func onPutError(l runtime.Logger, res *runtime.Result, err error, c *runtime.Cal
 //
 // 新造一个 CallToolResult 而不是改原对象：原结果可能被外层插件（如 audit 的进入时
 // 快照语义之外的读取）持有，就地改写等于改别人手里的数据。
-// structuredContent 必然被丢掉——生成的工具会把同一份 payload 同时放进 Content 与
-// structuredContent（SDK 行为），只改 Content 的话大结果照样过线进模型。
+// structuredContent 只返回引用，原始内容保存在文件内。
 func rewrite(orig *mcp.CallToolResult, st *store, o options,
 	id string, size int, written int64) *runtime.Result {
 	var b strings.Builder
 	fmt.Fprintf(&b, "结果过大（约 %d 字节，超过阈值 %d），已落盘为 spill 资源 %s（保留 %s）。\n",
 		size, o.Threshold, id, o.TTL)
-	if url := st.url(id); url != "" {
+	url := st.url(id)
+	if url != "" {
 		fmt.Fprintf(&b, "完整内容（%d 字节 JSON）下载：%s\n"+
 			"（公开链接，浏览器可直接打开；该地址指向产出它的副本）\n", written, url)
 	} else {
@@ -387,6 +398,7 @@ func rewrite(orig *mcp.CallToolResult, st *store, o options,
 			"本副本未配置对外地址（PublicBaseURL），故没有下载 URL。\n",
 			filepath.Join(o.Dir, id+fileExt), written)
 	}
+	b.WriteString("使用 spill_explore 查看 JSON，先用 op=schema，再用 op=jq 提取 .structuredContent 或 .content。\n")
 	preview, cut := previewOf(orig.Content, o.PreviewBytes)
 	if cut {
 		fmt.Fprintf(&b, "预览（前 %d 字节，非完整内容，不要 Unmarshal）：\n", o.PreviewBytes)
@@ -395,7 +407,8 @@ func rewrite(orig *mcp.CallToolResult, st *store, o options,
 	}
 	b.WriteString(preview)
 	return &runtime.Result{Tool: &mcp.CallToolResult{
-		Meta: orig.Meta,
+		Meta:              orig.Meta,
+		StructuredContent: spilledResult{Spill: Reference{ID: id, SizeBytes: written, Format: FormatJSON, DownloadURL: url}},
 		// 保留错误态：错误态的大结果也会落盘（见 spillable），但「这次调用失败了」
 		// 这个事实不能在改写中丢掉，否则模型会把一段落盘摘要当成成功结果。
 		IsError: orig.IsError,

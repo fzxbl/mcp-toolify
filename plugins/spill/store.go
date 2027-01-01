@@ -107,8 +107,7 @@ func (o fileOwner) allows(req fileOwner) bool {
 	return !o.HasIdentity || o.Subject == req.Subject
 }
 
-// quota 是磁盘用量上限。零值表示不限制，仅供内部构造与测试使用——
-// 配置层（Section.normalize）永远给出正数，没有「关掉上限」的写法。
+// quota 是磁盘用量上限。内部零值表示不限，配置层仅允许单文件上限设为不限。
 type quota struct {
 	// MaxFileBytes 是单个 spill 文件的上限，写超即中止并删掉半截文件。
 	MaxFileBytes int64

@@ -117,6 +117,10 @@ func Create(name string, f Format) (*Writer, error) { return create(name, f, nil
 // 宿主一般不需要它 —— agent 侧用 spill_explore 或下载端点。它存在是为了让宿主的
 // 后续处理（例如把上一步的输出喂给下一步）不必绕回 HTTP。
 func Open(id string) (io.ReadSeekCloser, Info, error) {
+	return openFor(id, nil)
+}
+
+func openFor(id string, caller *fileOwner) (io.ReadSeekCloser, Info, error) {
 	st, err := storeOrErr()
 	if err != nil {
 		return nil, Info{}, err
@@ -124,6 +128,10 @@ func Open(id string) (io.ReadSeekCloser, Info, error) {
 	f, hdr, off, info, err := st.openContent(id)
 	if err != nil {
 		return nil, Info{}, err
+	}
+	if caller != nil && !hdr.Shared && !hdr.Owner.allows(*caller) {
+		_ = f.Close()
+		return nil, Info{}, fmt.Errorf("spill 内容不可用")
 	}
 	return &sectionCloser{
 		SectionReader: io.NewSectionReader(f, off, info.Size()-off),
@@ -157,6 +165,9 @@ type Writer struct {
 // ID 返回这份内容的 id（Create 返回时即已确定，可以先交给调用方再慢慢写）。
 func (w *Writer) ID() string { return w.id }
 
+// Size returns the number of payload bytes written so far.
+func (w *Writer) Size() int64 { return w.written }
+
 // Write 追加内容。超出单文件上限时返回错误并停止写入（已写部分仍可读）。
 func (w *Writer) Write(p []byte) (int, error) {
 	if w.closed {
@@ -185,6 +196,15 @@ func (w *Writer) Close() error {
 		err = terr
 	}
 	return err
+}
+
+// Abort closes an incomplete stream and removes the partial file.
+func (w *Writer) Abort() {
+	if !w.closed {
+		w.closed = true
+		_ = w.f.Close()
+	}
+	w.st.remove(diskFile{id: w.id, name: w.id + rawExt})
 }
 
 // sectionCloser 让 Open 返回的分段读句柄也能关闭底层文件。

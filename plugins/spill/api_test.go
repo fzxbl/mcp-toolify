@@ -64,7 +64,7 @@ func TestCreateReadableWhileWriting(t *testing.T) {
 	if _, err := w.Write([]byte(`{"n":1}` + "\n")); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	out, err := explore(exploreInput{ID: w.ID(), Op: opRead})
+	out, err := explore(t.Context(), exploreInput{ID: w.ID(), Op: opRead})
 	if err != nil {
 		t.Fatalf("explore(read): %v", err)
 	}

@@ -10,7 +10,7 @@ Install `spill` last, as the innermost plugin. On return it is then the first mi
 
 The threshold is based on serialized wire bytes, not payload bytes. JSON escaping and base64 can expand data; the estimator covers text, images, audio, embedded resources, resource links, metadata, annotations, and `structuredContent`, and returns an intentionally conservative upper bound. Unknown or unserializable content is treated as very large. It short-circuits once over threshold.
 
-Error-state tool results (`IsError`) are spilled too and retain `IsError` after rewriting. Only successful `tools/call` results enter the decision; protocol errors, nil results, and non-call results such as `tools/list` are not spilled. The rewritten response drops `structuredContent` deliberately: generated tools may duplicate the payload there, so changing only `Content` would still leak the large payload.
+Error-state tool results (`IsError`) are spilled too and retain `IsError` after rewriting. Only successful `tools/call` results enter the decision; protocol errors, nil results, and non-call results such as `tools/list` are not spilled. Small responses keep their original shape. Spilled responses return `structuredContent.spill` with `id`, `size_bytes`, `format`, and an optional `download_url`. For tools with output schemas, `tools/list` advertises both shapes via `anyOf`. Handler validation still uses the original schema.
 
 ## Configuration
 
@@ -33,7 +33,7 @@ on_error        = "deny"
 | `ttl` | Positive Go duration from the last write. Default `30m`; zero, negative, or invalid values fail. |
 | `gc_interval` | Positive scan duration. Default `5m`; invalid or non-positive values fail. Shutdown stops GC but does not delete files; the next startup's initial scan handles leftovers. |
 | `preview_bytes` | Text preview budget in bytes. Default `2048`; `0` selects the default; negative values fail. Non-text content is described by type/MIME/size rather than exposing base64. |
-| `max_file_mib` | Per-file hard limit in MiB. Default `64`; negative values fail. Writes beyond the limit fail. |
+| `max_file_mib` | Per-file hard limit in MiB. The default is `64`. Set `-1` to disable the per-file limit. The directory quota still applies. |
 | `max_total_mib` | Directory-wide hard limit in MiB. Default `512`; negative values fail. Oldest files are evicted first; failure is returned if space cannot be made. |
 | `on_error` | `deny` (default, fail-closed) or `warn`. Any other value fails startup. |
 
@@ -63,7 +63,7 @@ Input fields are `id`, `op`, `line_offset`, `limit`, `pattern`, `jq_expr`, `dept
 
 `max_bytes` defaults to 1 MiB and is capped at 8 MiB. A scanner accepts lines up to 4 MiB; longer lines fail rather than being silently truncated. For JSON, `schema`/`jq` may need the whole document within the budget; use `grep` or the download endpoint when it is too large. Explore errors cover missing/expired content and invalid operation or arguments.
 
-The stored format for middleware results is `json`.
+Middleware results use `json`. Use `op=jq` to read `.structuredContent` or `.content`. Exploration of middleware results and subject-bound streams requires the original token name and, when recorded, user identity. Public download links retain the access rules above.
 
 ## Host API
 
